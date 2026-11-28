@@ -3,6 +3,34 @@
 本文件记录 GlassPane 的值得注意的变更。格式遵循 Keep a Changelog，版本号遵循 Semantic Versioning，条目按时间倒序。
 
 
+## [1.31.18] — 2026-11-29
+
+**版本判断：patch。** 四条判据一条没碰：状态文件字段没动、退出码集合没动（仍是
+`GP_E_SOCKET_TRUST`，只是多一处触发）、CLI 参数没动、npm 包 `bin` 声明没动。本版唯一
+产品面改动是 `mcp-shell` 客户端信任根 `trustSocket` 的一处安全加固；15 处派生位点 +
+两个 lockfile 只是跟着版本线走。
+
+- **修的缺陷（安全审查 P2）**：客户端信任根 `trustSocket` 用 `statSync`（跟随符号链接）
+  只看 uid 与 group/other 写位，不验叶子是否为符号链接。`GLASSPANE_ENGINE_SOCK` 指向一个
+  **指向他账号 socket 的符号链接**时，`stat` 跟到目标、读到目标 uid 与 mode 都能通过
+  owner-only 检查，于是信任放行——而引擎 bind 侧 `SocketDirectoryRule.leafSymlinkDefect`
+  明确拒这种形态（注释直说 `chmod`/`stat`/`bind` 都会顺着叶子里的符号链接走）。两侧尺子
+  不对齐：bind 侧拒绝、客户端侧放行，是一处半修。
+- **修法**：`SocketEvidence` 加 `isSymbolicLink`；叶子改用 `lstatSync` 读（目录仍
+  `statSync`，因为目录要走真实位置），叶子是符号链接时按 `GP_E_SOCKET_TRUST` 拒绝并给
+  `rm` + `GLASSPANE_ENGINE_SOCK` 的 remedy，且排在 `isSocket()` 判定之前（`lstat` 下符号
+  链接 `isSocket()` 为 false，否则会误报"不是 socket"）。两侧同一把尺子。
+- **证据**：新增具名用例 "trustSocket: a symlink leaf is refused before it is followed" ——
+  真实符号链接指向本账号 owner-only 真实 socket（旧实现所有检查都会对目标通过），只有叶子
+  `lstat` 抓得住。**反向验证**：把默认 read 改回 `statSync` → 该具名用例变红（11 pass /
+  1 fail），恢复 → 12/12 绿。全部门禁复跑：npm ci / build / swift engine / probe /
+  bridge pytest / check-version / check-doc-links / check-workflows / 信号闸 /
+  publish-shape / tool-surface --check（面 A 基线随本版 +18 重记，见
+  `chore(harness)` 那笔；面 B 未动）。
+- **范围说明（不属本轮改，交给那条线）**：fork 侧 `harness/glasspane-harness/.../daemon.ts`
+  的 `trustSocket` 同源实现仍是 `statSync`。`harness/` 有独立每日任务与发布通道，本线不碰；
+  该条应否修由 harness 那侧判断，判据同上（客户端信任根是否验叶子符号链接）。
+
 ## [1.31.17] — 2026-11-27
 
 **版本判断：patch。** 四条判据一条没碰：状态文件字段没动、退出码集合没动、CLI 参数没动、
