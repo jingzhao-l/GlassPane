@@ -211,7 +211,7 @@ export function refuseEmptySocketPath(value: string, flag: string): void {
  * The stat facts {@link trustSocket} needs, as a type so a test can hand it a real
  * socket it made unreachable-by-permission without needing a second account.
  */
-export type SocketEvidence = Pick<fs.Stats, "uid" | "mode" | "isSocket">;
+export type SocketEvidence = Pick<fs.Stats, "uid" | "mode" | "isSocket" | "isSymbolicLink">;
 
 /**
  * May this path carry the engine's word? `null` means yes; anything else is a
@@ -232,6 +232,12 @@ export type SocketEvidence = Pick<fs.Stats, "uid" | "mode" | "isSocket">;
  *    entry. Execute-only for others (`0755` — which is what a listener created by node itself
  *    carries before any chmod, measured on this machine) lets a reader look, not talk, so the
  *    daemon's own socket passes. A listener granting `0666` is advertising itself to the machine.
+ *  - the leaf is a **symbolic link**. `stat` follows it, so a `GLASSPANE_ENGINE_SOCK` pointing at
+ *    a link into another account's socket would have its owner and mode measured from the target
+ *    (both clean) and be trusted — while `bind()` on the engine side refuses exactly this shape
+ *    (`SocketDirectoryRule.leafSymlinkDefect`: "chmod/stat/bind all follow it"). The leaf is read
+ *    with `lstat`, so the two sides hold the same ruler; the directory is still `stat`-ed because
+ *    walking *through* the real location is the point there.
  *
  * `ENOENT` deliberately returns `null`: no file at the path is the daemon-not-running case, which
  * the transport already renders as `GP_E_ENGINE_UNREACHABLE` with the restart command. Turning it
@@ -245,7 +251,7 @@ export type SocketEvidence = Pick<fs.Stats, "uid" | "mode" | "isSocket">;
  */
 export function trustSocket(
   target: string,
-  read: (p: string) => SocketEvidence = (p) => fs.statSync(p),
+  read: (p: string) => SocketEvidence = (p) => (p === target ? fs.lstatSync(p) : fs.statSync(p)),
   euid: number | null = process.geteuid?.() ?? null,
 ): { code: string; message: string; remedy: string } | null {
   const refusal = (message: string, remedy: string) => ({ code: GP_E_SOCKET_TRUST, message, remedy });
@@ -276,6 +282,18 @@ export function trustSocket(
       + "so this process cannot say whether the thing listening there is the engine",
       `make the path stat-able (\`ls -ld ${quoteShellArg(target)}\`); ${job} reads the running job's own arguments, `
       + "which is how to find the socket the engine actually bound — nothing is restarted by this answer",
+    );
+  }
+
+  if (socket.isSymbolicLink()) {
+    return refusal(
+      `${target} is a symbolic link — the engine socket path must not be one: \`stat\`, \`chmod\` and \`bind()\` all `
+      + "follow it, so trusting this path would let another account's listener be reached through it while every "
+      + "check here measures the target instead of the leaf (the same rule the engine applies to its own socket "
+      + "directory, `SocketDirectoryRule.leafSymlinkDefect`)",
+      `replace the symlink with a real socket path: remove it (\`rm ${quoteShellArg(target)}\`) and point `
+      + `${ENGINE_SOCKET_ENV} at the socket the engine binds (default ${homeDefaultSocketPath()}); `
+      + `${job} reads the running job's arguments and is how to find that root without restarting anything`,
     );
   }
 

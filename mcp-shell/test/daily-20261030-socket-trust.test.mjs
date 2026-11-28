@@ -49,8 +49,8 @@ import { startFakeDaemon } from "./support/fake-daemon.mjs";
 import { privateSandbox } from "./support/sandbox.mjs";
 
 /** A `Stats`-shaped stand-in for the two branches no unprivileged process can create. */
-function evidence({ socket = true, uid = process.geteuid(), mode = 0o700 }) {
-  return { isSocket: () => socket, uid, mode };
+function evidence({ socket = true, uid = process.geteuid(), mode = 0o700, symlink = false }) {
+  return { isSocket: () => socket, isSymbolicLink: () => symlink, uid, mode };
 }
 
 test("trustSocket: ENOENT is the daemon-not-running case, not a trust refusal", () => {
@@ -121,6 +121,30 @@ test("trustSocket: a world-writable socket leaf is refused, and an owner-only on
     assert.equal(refusal?.code, GP_E_SOCKET_TRUST);
     assert.match(refusal.message, /carries mode 666/);
     assert.match(refusal.remedy, /chmod 600/);
+  } finally {
+    server.close();
+    fs.rmSync(box.dir, { recursive: true, force: true });
+  }
+});
+
+test("trustSocket: a symlink leaf is refused before it is followed, matching the engine's own bind-side rule", () => {
+  const box = privateSandbox("gp-trust-symlink-");
+  const realSocket = path.join(box.dir, "real.sock");
+  const server = net.createServer();
+  try {
+    server.listen(realSocket);
+    fs.chmodSync(realSocket, 0o600);
+    const link = path.join(box.dir, "engine.sock");
+    fs.symlinkSync(realSocket, link);
+    // The symlink points at a socket owned by *this* account with owner-only mode — every check the
+    // old stat-following implementation ran would pass on the target. Only the leaf lstat catches it.
+    const refusal = trustSocket(link);
+    assert.equal(refusal?.code, GP_E_SOCKET_TRUST,
+      "a symlink leaf must be refused even when its target is a clean owner-only socket");
+    assert.match(refusal.message, /symbolic link/);
+    assert.match(refusal.remedy, /ENGINE_SOCKET_ENV|GLASSPANE_ENGINE_SOCK/);
+    assert.doesNotMatch(refusal.message, /is not a socket/,
+      "a symlink must not be mis-reported as 'not a socket' — that names the wrong defect and sends the reader at the target");
   } finally {
     server.close();
     fs.rmSync(box.dir, { recursive: true, force: true });
