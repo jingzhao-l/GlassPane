@@ -3,6 +3,26 @@
 一次同步一条，倒序。每条必须给出：**改动面数字**（`fork-diff` 输出）、**跑了哪些闸、结果如何**、**没跑的部分照实写没跑**。
 
 
+## 2026-11-29（第五十三次会话续）· 0.15.11 烧号清账，取 patch 0.15.12
+
+### 〇、改动面数字
+
+`fork-diff vs v1.18.32: 4625/6775 byte-identical, 299 edited, 143 added, 1708 deleted`（与 0.15.11 同数——唯一 fork 树内移动是 `installer-selftest.sh:939` 一条 selftest 断言 + 版本号句子/lock/CHANGELOG/pinned install line，均不进分叉面计数或属台账 allowance）。
+
+### 一、0.15.11 号为何烧掉（Release gate 正确拒绝了未验证的树）
+
+0.15.11 split commit `677929306`（`refs/tags/v0.15.11` immutable）的 split 仓 CI `install.sh fallback channel (offline, stubbed)` **208 checks 里 1 fail**：`installer-selftest.sh:939` 仍断言旧的独立"characters that are not digits or dots"消息，而 0.15.11 把 install.sh 两条 case 合并为一条精确谓词 `is_published_version`、拒绝消息统一为"the shape is three dot-separated numbers"。Release 两条 lane 都被 release gate **正确**拒绝：
+- push 触发（binaries）：`CI for the commit this tag points at must already be green` → "Fix the red run before shipping. Loosening this step is how an unverified tree gets a signed release."
+- workflow_dispatch（npm）：`Refuse to publish a tree no tag vouches for`。
+
+**这条 gate 是对的**——它拦下的正是"未验证的树拿签名发布"。0.15.11 未发出 npm、Release 非 draft（gate 在 binaries 前就退了），registry 三包仍是 0.15.10。**修复**：`installer-selftest.sh:939` 断言更新为匹配新的格式消息，split CI 转绿（本机 208/208 pass）。refs/tags/v* immutable ⇒ 烧号 0.15.12 是唯一出路。
+
+### 二、替用户做的决定
+
+- **烧号 0.15.11 → 取 0.15.12**（依据：immutable tag + Release gate 正确拒绝红树；修复是 selftest 断言对齐新消息，纯测试改动）。回滚：`git revert <0.15.12 提交>`。
+- **不放宽 release gate**（依据：gate 拦的是真缺陷——selftest 红=树未验证；修的是 selftest 断言而非 gate 判据）。
+
+
 ## 2026-11-29（第五十三次会话）· 收口：trustSocket 拒符号链接叶子对齐 mcp-shell（bugbot P1/P2），取 patch 0.15.11
 
 ### 〇、改动面数字

@@ -935,8 +935,8 @@ run_install "$SCRATCH/bad-version-traverse.log" --version '../../x'
 assert_code "a --version that is a path is refused" "$?" "1"
 assert_not_has "and it never becomes an asset name" "$SCRATCH/bad-version-traverse.log" "glasspane-harness-darwin-../../x"
 run_install "$SCRATCH/bad-version-chars.log" --version '0.12.4;rm'
-assert_code "a --version carrying shell metacharacters is refused by the character screen" "$?" "1"
-assert_has "with the reason naming what is not allowed" "$SCRATCH/bad-version-chars.log" "characters that are not digits or dots"
+assert_code "a --version carrying shell metacharacters is refused by the shape screen" "$?" "1"
+assert_has "with the reason naming what is not allowed" "$SCRATCH/bad-version-chars.log" "is not a version this product publishes — the shape is three dot-separated numbers (X.Y.Z)"
 run_install "$SCRATCH/good-version.log" --dry-run --version 9.9.9
 assert_code "the screen does not reject the shape the product actually publishes" "$?" "0"
 

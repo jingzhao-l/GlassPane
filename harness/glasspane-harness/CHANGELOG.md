@@ -8,7 +8,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); the product 
 semantic versioning starting at `0.1.0` (pre-1.0: the surface may still move, the evidence
 contract does not).
 
-<!-- [Unreleased] 保留注释行，本轮归入 [0.15.11] -->
+<!-- [Unreleased] 保留注释行，本轮归入 [0.15.12] -->
+
+## [0.15.12] — 2026-11-29
+
+> **取 patch**：0.15.11 烧号清账。0.15.11 的 split commit `677929306`（`refs/tags/v0.15.11` immutable）CI 红
+> 在一条 selftest 断言——0.15.11 把 install.sh 两条 case（格式屏检 + 字符屏检）合并为一条精确谓词
+> `is_published_version`，拒绝消息统一为"the shape is three dot-separated numbers"，但 `installer-selftest.sh:939`
+> 仍断言旧的独立"characters that are not digits or dots"消息，split CI `install.sh fallback channel (offline, stubbed)`
+> 208 checks 里 1 fail ⇒ Release 两条 lane（push 触发做 binaries、workflow_dispatch 发 npm）都被 release gate
+> 正确拒绝（"CI for the commit this tag points at must already be green"／"Refuse to publish a tree no tag vouches for"）。
+> **本版唯一改动**：`installer-selftest.sh:939` 那条断言更新为匹配新的格式消息（同一 `is_published_version` 谓词
+> 覆盖 `1..2`/`...`/`1.2.3.4.5`/`1.2`/`0.12.4;rm`/`1.0$(id)`/`../../x`，208/208 pass），release gate 的 split CI 转绿。
+> refs/tags/v* immutable ⇒ 烧号是唯一出路。
 
 ## [0.15.11] — 2026-11-29
 
@@ -26,7 +38,8 @@ contract does not).
 > bugbot 误读"逐行调用只对单行生效"；实测整文件调用会剥离）；`registry.ts` reserved 大小写不敏感守卫
 > （`reserved.has(item.id)` 精确匹配，`GP_act` 即使绕过 `startsWith` 过滤也不与真实 builtin id 冲突，无 bypass）。
 > **为何取号**：refs/tags/v* immutable，已发布 v0.15.10 背后的树 ≠ 主干 fork 子树（daemon.ts/kernel.ts/
-> install.sh/两测试的非台账多行），只能由切新号清。
+> install.sh/两测试的非台账多行），只能由切新号清。**0.15.11 号烧掉**：split commit `677929306` CI 红在一条
+> selftest 断言（见 [0.15.12]），由 0.15.12 清。
 
 ## [0.15.10] — 2026-11-26
 
