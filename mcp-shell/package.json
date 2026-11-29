@@ -58,7 +58,7 @@
     "ai-agents"
   ],
   "dependencies": {
-    "iterate-kernel": "0.1.19",
+    "iterate-kernel": "0.1.20",
     "zod": "4.6.7"
   },
   "devDependencies": {
