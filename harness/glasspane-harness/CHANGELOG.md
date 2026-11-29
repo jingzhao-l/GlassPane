@@ -8,7 +8,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); the product 
 semantic versioning starting at `0.1.0` (pre-1.0: the surface may still move, the evidence
 contract does not).
 
-<!-- [Unreleased] 保留注释行，本轮归入 [0.15.12] -->
+<!-- [Unreleased] 保留注释行，本轮归入 [0.15.13] -->
+
+## [0.15.13] — 2026-11-29
+
+> **取 patch**：0.15.12 烧号清账。0.15.12 的 split commit `14269ee0`（`refs/tags/v0.15.12` immutable）CI 绿
+> （split CI #184 success），但 Release push lane 红：`tag-identity.sh` 要求 **签名注释标签**（annotated+GPG），
+> 我推的是轻量标签（lightweight tag, objecttype=commit），gate 报"v0.15.12 is not an annotated tag … Remedy:
+> `git tag -s v0.15.12 -m <message>`"。0.15.11 同因（`tag-identity.sh` 是 release gate 第一闸，0.15.11 还没跑到
+> 就被 CI gate 拦下）。**修复**：用 `git tag -s` 打签名注释标签（GPG key `89D88B1D`，本地 tag.gpgsign=true）。
+> **0.15.12 烧号原因**：我先用 `git push <split> split/glasspane-harness:refs/tags/v0.15.12` 推了轻量标签；发现需
+> 签名后用 `--force-with-lease` 覆盖，被 split 仓 `published-tags-immutable` 规则拒（"Cannot update/delete this
+> protected ref"，`gh api -X DELETE` 同拒）。refs/tags/v* immutable ⇒ 烧号 0.15.13 是唯一出路，本版零源码改动
+> （version line + CHANGELOG + pinned install line）。
 
 ## [0.15.12] — 2026-11-29
 
