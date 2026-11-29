@@ -2199,7 +2199,7 @@
     {
       "file": "bun.lock",
       "upstreamHash": "7b1f4b0e90c6b7c4269e9c2ff13b893ed2200f5c",
-      "forkHash": "a31e36e6d285c40ca0c086113eca0a3d6f486603"
+      "forkHash": "f8ebaf660bc4f777e1fdf165b1cfedb126194daa"
     },
     {
       "file": "bunfig.toml",
@@ -2814,7 +2814,7 @@
     {
       "file": "packages/opencode/package.json",
       "upstreamHash": "3a44b8729b9f8eec7fbeffcd12fac65701327f5e",
-      "forkHash": "36f65f469f8959078842e2bcf14e67fe13360d7a"
+      "forkHash": "4b60644d433876af59775f23b9175c187939d9ee"
     },
     {
       "file": "packages/opencode/script/build.ts",
@@ -3609,7 +3609,7 @@
     {
       "file": "README.md",
       "upstreamHash": "b5a4c8ddd9794e8c20bd287603bfa0c336522796",
-      "forkHash": "8a4ddd42cfc5fa8ee03b5fba84ec665ac7e6130d"
+      "forkHash": "94b94d94adc32001951120ad95be9575e6334895"
     },
     {
       "file": "script/beta.ts",
@@ -3841,7 +3841,7 @@
     },
     {
       "file": "CHANGELOG.md",
-      "forkHash": "9b9362d2d57bf9f67e01dafecd2b54b288cdf9b0"
+      "forkHash": "d36960b470b8480020f363ba3fbdf29a1d06cb14"
     },
     {
       "file": "contracts/dependency-floors.json",
@@ -3877,11 +3877,11 @@
     },
     {
       "file": "docs/install.md",
-      "forkHash": "eebf8efba7f931feea5b2ce2b64b355d679bcb42"
+      "forkHash": "1a4077a13601ddf970275dab4298f8ed34fd3363"
     },
     {
       "file": "docs/kernel-integration.md",
-      "forkHash": "bbe30d602378352f9277d5d9490828abf3743bb0"
+      "forkHash": "103f7496818e932d186431c175ddf70ee68d5703"
     },
     {
       "file": "docs/migrate-from-opencode.md",
@@ -3937,7 +3937,7 @@
     },
     {
       "file": "packages/opencode/script/installer-selftest.sh",
-      "forkHash": "20720907beaee56f336aeeefe89122eb09d526f6"
+      "forkHash": "622e82cde6dc3b8e805415bc53530fc95c68a6ab"
     },
     {
       "file": "packages/opencode/script/provenance-verdict.ts",
@@ -4189,11 +4189,11 @@
     },
     {
       "file": "product.json",
-      "forkHash": "498a72c84caa5d2cecb21041f9dfa38e8667e49f"
+      "forkHash": "9d1b93798ee1fcfaca10895fab40097f0eda6a51"
     },
     {
       "file": "README.zh-CN.md",
-      "forkHash": "eb1eefd431b5119ed3c16ed15c6ab4a1d434d710"
+      "forkHash": "f6fc55852754485f04e4a3c7cfd3e0240cd6ff82"
     },
     {
       "file": "script/assert-ci-green.mjs",
@@ -4229,11 +4229,11 @@
     },
     {
       "file": "scripts/install.sh",
-      "forkHash": "a7edf28229788e36394614fe383ac2143a8aa6d3"
+      "forkHash": "df40981b10a9dd48bea87430c01a169fd9822ed4"
     },
     {
       "file": "SYNCLOG.md",
-      "forkHash": "0df668444780f9c3dde531af5d116c4f109cfe22"
+      "forkHash": "29083900169edc63bb61f7d629d1681f1bf4c94a"
     }
   ]
 }
