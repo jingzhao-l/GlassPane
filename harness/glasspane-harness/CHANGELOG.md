@@ -8,7 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); the product 
 semantic versioning starting at `0.1.0` (pre-1.0: the surface may still move, the evidence
 contract does not).
 
-<!-- [Unreleased] 保留注释行，本轮归入 [0.15.13] -->
+<!-- [Unreleased] 保留注释行，本轮归入 [0.15.14] -->
+
+## [0.15.14] — 2026-11-29
+
+> **取 patch**：吸收 `docs/kernel-integration.md` 的内核 provenance 戳记 `0.1.19`→`0.1.20`（并行会话 f93ff822
+> 升 pin 时漏改两处散文，`node scripts/check-doc-links.mjs` 主仓复算 2 处红；同批把 fork 子树内那条一并修完，
+> harness/README.md 的那条不在 fork 子树里、随主仓 push）。refs/tags/v* immutable ⇒ 烧号是唯一出路。
 
 ## [0.15.13] — 2026-11-29
 

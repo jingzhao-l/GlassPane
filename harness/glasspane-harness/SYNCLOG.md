@@ -3,6 +3,30 @@
 一次同步一条，倒序。每条必须给出：**改动面数字**（`fork-diff` 输出）、**跑了哪些闸、结果如何**、**没跑的部分照实写没跑**。
 
 
+## 2026-11-29（第五十三次会话续三）· 吸收内核戳记 0.1.19→0.1.20，取 patch 0.15.14
+
+### 〇、改动面数字
+
+`fork-diff vs v1.18.32: 4625/6775 byte-identical, 299 edited, 143 added, 1708 deleted`（与 0.15.13 同数——零源码改动，唯一 fork 树内移动是 `docs/kernel-integration.md` 的 kernel provenance 戳记 + version line/CHANGELOG/pinned install line，均不进分叉面计数或属台账 allowance）。
+
+### 一、本轮修的缺陷（发现 1 条 / 修复 1 / 未修 0）
+
+并行会话 f93ff822 把 iterate-kernel pin 升到 0.1.20 时漏改两处散文戳记（`node scripts/check-doc-links.mjs` 主仓复算 2 处红）：
+
+| # | 位置 | 缺陷 | 处置 |
+| --- | --- | --- | --- |
+| 1 | `docs/kernel-integration.md:201` | 「内核语料出处戳记」写了 `0.1.19`，真源 `0.1.20` | **已修**（fork 子树内，随本版 0.15.14 发出） |
+| 2 | `harness/README.md:76` | 「内核 pin 版本」写了 `iterate-kernel@0.1.19`，真源 `0.1.20` | **已修**（不在 fork 子树里，随主仓 push `8931da52`） |
+
+### 二、闸读数（本机实测）
+
+`node scripts/check-doc-links.mjs` 绿（275 条内链/32 份文档/无死链）；`product-surface --check` 绿（6642 agreement/0 problem @0.15.14）；fork-diff 四桶同数 299/143/1708。
+
+### 三、替用户做的决定
+
+- **取 patch 0.15.14**（依据：refs/tags/v* immutable，v0.15.13 背后的树 ≠ 主干 fork 子树——kernel-integration.md 的非台账一行只能由切新号清；pre-1.0 纯文档修复取 patch）。回滚：`git revert <0.15.14 提交>`。
+
+
 ## 2026-11-29（第五十三次会话续二）· 0.15.12 烧号清账（签名注释标签），取 patch 0.15.13
 
 ### 〇、改动面数字
