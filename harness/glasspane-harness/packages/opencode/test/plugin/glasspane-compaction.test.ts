@@ -7,6 +7,8 @@ import path from "node:path"
 // a test whose expected value comes from the same call it is testing grades its own work.
 import { parseRunPlan } from "iterate-kernel/parse"
 import { runPlanDigest } from "iterate-kernel/run-plan"
+import { DimensionContextSchema } from "iterate-kernel/dimension-context"
+import { zeroPlannedCoverage } from "../../src/tool/glasspane/kernel"
 
 import {
   GlasspaneCompactionPlugin,
@@ -671,6 +673,31 @@ describe("dimension coverage, computed by the kernel (M4)", () => {
       withoutDecision: 0,
     })
     expect(line).toBe("0/0 dimensions verified, 1 unplanned (concurrency), 1 decision")
+  })
+
+  test("the zero-planned context the fork builds is validated by the kernel's own schema, not trusted by construction", () => {
+    // `zeroPlannedCoverage` hand-assembles a context because the kernel refuses `planned: []`
+    // as an INPUT. This guard pins that the hand-built shape still round-trips through the
+    // kernel's `DimensionContextSchema` — so if the kernel's context/totals shape ever changes
+    // (a new total field, a renamed status), this refuses loudly instead of feeding the
+    // formatter a structurally stale object that only looks like a kernel context.
+    const line = zeroPlannedCoverage({ correctness: { decisions: 2 }, concurrency: { decisions: 3 } })
+    expect(line).toBe("0/0 dimensions verified, 2 unplanned (concurrency, correctness), 5 decisions")
+    // And the shape the formatter accepted is exactly what the kernel's schema admits:
+    expect(DimensionContextSchema.safeParse({
+      planned: [],
+      unplanned: [
+        { id: "correctness", status: "unplanned", evidence: { decisions: 2 } },
+        { id: "concurrency", status: "unplanned", evidence: { decisions: 3 } },
+      ],
+      totals: { planned: 0, verified: 0, unverified: 0, unplanned: 2, decisions: 5 },
+    }).success).toBe(true)
+    // A drifted shape — a total the kernel does not know — is refused by that same schema:
+    expect(DimensionContextSchema.safeParse({
+      planned: [],
+      unplanned: [],
+      totals: { planned: 0, verified: 0, unverified: 0, unplanned: 0, decisions: 0, invented: 1 },
+    }).success).toBe(false)
   })
 
   test("the declared plan, not the host's field, decides what was planned", () => {

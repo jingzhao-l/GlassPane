@@ -56,7 +56,13 @@ import {
 import { SUMMARY_MAX_LENGTH, type DecisionLogEntry, type DecisionOutcome } from "iterate-kernel/decision-log-entry"
 import { parseEvidencePackRead, parseRunPlan } from "iterate-kernel/parse"
 import { plannedIds, runPlanDigest } from "iterate-kernel/run-plan"
-import { dimensionContext, formatDimensionContext, DIMENSION_ID_MAX_LENGTH, DIMENSION_ID_PATTERN } from "iterate-kernel/dimension-context"
+import {
+  dimensionContext,
+  formatDimensionContext,
+  DimensionContextSchema,
+  DIMENSION_ID_MAX_LENGTH,
+  DIMENSION_ID_PATTERN,
+} from "iterate-kernel/dimension-context"
 import type {
   DimensionContext,
   DimensionContextInput,
@@ -110,7 +116,12 @@ export function describeDimensionCoverage(context: DimensionContext): string {
  */
 export function zeroPlannedCoverage(recorded: Record<string, { decisions: number }>): string {
   const ids = Object.keys(recorded).sort()
-  const context: DimensionContext = {
+  // The context is hand-built because the kernel refuses `planned: []` as an INPUT, but the
+  // shape we build is not trusted by construction: it is parsed back through the kernel's own
+  // `DimensionContextSchema` before it is formatted, so if the kernel's context/totals shape
+  // ever changes (a new total field, a renamed status) this refuses loudly instead of feeding
+  // the formatter a structurally stale object that only looks like a kernel context.
+  const context = DimensionContextSchema.parse({
     planned: [],
     unplanned: ids.map((id) => ({ id, status: "unplanned", evidence: { decisions: recorded[id].decisions } })),
     totals: {
@@ -120,7 +131,7 @@ export function zeroPlannedCoverage(recorded: Record<string, { decisions: number
       unplanned: ids.length,
       decisions: ids.reduce((sum, id) => sum + recorded[id].decisions, 0),
     },
-  }
+  })
   return formatDimensionContext(context)
 }
 

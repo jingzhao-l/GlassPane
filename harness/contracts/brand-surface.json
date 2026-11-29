@@ -1,5 +1,5 @@
 {
-  "observedAt": "2026-11-24",
+  "observedAt": "2026-11-29",
   "source": "私有化批次 A/B 之后的产品面（产品身份 = glasspane-harness）",
   "rules": [
     {
@@ -80,10 +80,10 @@
     "packages/core/src/plugin/skill/customize-harness.md"
   ],
   "lineage": {
-    "occurrences": 9698,
+    "occurrences": 9699,
     "filesScanned": 3358
   },
   "shippedFiles": 1323,
   "shippedSrc": 5,
-  "lineageNote": "2026-11-21: +1 lineage occurrence from CHANGELOG.md 0.15.1 entry naming the removed upstream Go subscription upsell (attribution: the entry documents that the upsell was deleted in 0.15.0 and its guard restored in 0.15.1); not new product surface — shipped code carries 0 new brand hits"
+  "lineageNote": "2026-11-21: +1 lineage occurrence from CHANGELOG.md 0.15.1 entry naming the removed upstream Go subscription upsell (attribution: the entry documents that the upsell was deleted in 0.15.0 and its guard restored in 0.15.1); not new product surface — shipped code carries 0 new brand hits. 2026-11-29: +1 lineage occurrence from daemon.ts trustSocket doc comment naming the MCP shell's own socket env var GLASSPANE_ENGINE_SOCK (attribution: this fixes a P1 from bugbot review — the comment previously FALSELY claimed both surfaces read 'the same env var'; they read different names by design, GLASSPANE_SOCKET on the fork side and GLASSPANE_ENGINE_SOCK on the mcp-shell side, so the note must name the other side's var to correct a maintainer's false premise that setting one configures both); not new product surface — the var name appears in a doc comment explaining a divergence, shipped code carries 0 new brand hits (verified: grep -c GLASSPANE_ENGINE_SOCK daemon.ts == 1, all in comment; brand-surface product-file rules 0 hit)"
 }

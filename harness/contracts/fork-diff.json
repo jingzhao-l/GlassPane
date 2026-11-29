@@ -2,7 +2,7 @@
   "baseTag": "v1.18.32",
   "forkPath": "harness/glasspane-harness",
   "referenceClone": ".external/opencode",
-  "observedAt": "2026-11-27",
+  "observedAt": "2026-11-29",
   "counts": {
     "identical": 4625,
     "edited": 299,
@@ -2199,7 +2199,7 @@
     {
       "file": "bun.lock",
       "upstreamHash": "7b1f4b0e90c6b7c4269e9c2ff13b893ed2200f5c",
-      "forkHash": "4a601016314058877e5548553578b80c019f15af"
+      "forkHash": "a31e36e6d285c40ca0c086113eca0a3d6f486603"
     },
     {
       "file": "bunfig.toml",
@@ -2814,7 +2814,7 @@
     {
       "file": "packages/opencode/package.json",
       "upstreamHash": "3a44b8729b9f8eec7fbeffcd12fac65701327f5e",
-      "forkHash": "fcc2cb7c613fe07128ca8c9853a2457e2707dcd4"
+      "forkHash": "36f65f469f8959078842e2bcf14e67fe13360d7a"
     },
     {
       "file": "packages/opencode/script/build.ts",
@@ -3841,7 +3841,7 @@
     },
     {
       "file": "CHANGELOG.md",
-      "forkHash": "07f2040a661b32292f0eaa43bdab94d5208a1798"
+      "forkHash": "9b9362d2d57bf9f67e01dafecd2b54b288cdf9b0"
     },
     {
       "file": "contracts/dependency-floors.json",
@@ -3853,11 +3853,11 @@
     },
     {
       "file": "contracts/kernel-conformance.json",
-      "forkHash": "a27082169b69e563b639df417c8862e6a3b7c22b"
+      "forkHash": "418057f7d060145c34528a14f20f46029be42056"
     },
     {
       "file": "contracts/kernel-pin.json",
-      "forkHash": "326b1a336d07fbbbe344e71ea000bedd0f27ae29"
+      "forkHash": "6ad67b07b0db75d6bb5b3a4c5685e268e63a6822"
     },
     {
       "file": "contracts/models-catalog.json",
@@ -3973,7 +3973,7 @@
     },
     {
       "file": "packages/opencode/src/tool/glasspane/daemon.ts",
-      "forkHash": "7d937267f97a17468c7a1e77a2a1fc87034b45f6"
+      "forkHash": "f27d7205f0ea0675d915e2da3352444c63b89f76"
     },
     {
       "file": "packages/opencode/src/tool/glasspane/index.ts",
@@ -3981,7 +3981,7 @@
     },
     {
       "file": "packages/opencode/src/tool/glasspane/kernel.ts",
-      "forkHash": "b7b5a9ab56d7bf04755fd5bf0b6cab5cc656caf2"
+      "forkHash": "bb3815a3fe10de4a16c11d96aefe911e7cfb1587"
     },
     {
       "file": "packages/opencode/src/tool/glasspane/providers.ts",
@@ -4037,7 +4037,7 @@
     },
     {
       "file": "packages/opencode/test/plugin/glasspane-compaction.test.ts",
-      "forkHash": "c95b49e4c1fa0c98197ccb688a589030852b5c34"
+      "forkHash": "05fb66b04ac3559f543780e4a6979f0ba9f6896e"
     },
     {
       "file": "packages/opencode/test/plugin/glasspane-decision-log.test.ts",
@@ -4165,7 +4165,7 @@
     },
     {
       "file": "packages/opencode/test/tool/glasspane-surface.test.ts",
-      "forkHash": "8a5135f559360ffa6bb96cfab1d20f852f3ce01e"
+      "forkHash": "77910001851fc78dcfae56f932afaa4696307384"
     },
     {
       "file": "packages/opencode/test/tool/glasspane-websearch-boundary.test.ts",
@@ -4189,7 +4189,7 @@
     },
     {
       "file": "product.json",
-      "forkHash": "1a41805da0ee42c507f034c986657917bdb31ef2"
+      "forkHash": "498a72c84caa5d2cecb21041f9dfa38e8667e49f"
     },
     {
       "file": "README.zh-CN.md",
@@ -4229,7 +4229,7 @@
     },
     {
       "file": "scripts/install.sh",
-      "forkHash": "80f4f392ba607aa998a6f926b1d4f8e4f59931d5"
+      "forkHash": "a7edf28229788e36394614fe383ac2143a8aa6d3"
     },
     {
       "file": "SYNCLOG.md",

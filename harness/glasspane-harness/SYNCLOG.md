@@ -3,6 +3,49 @@
 一次同步一条，倒序。每条必须给出：**改动面数字**（`fork-diff` 输出）、**跑了哪些闸、结果如何**、**没跑的部分照实写没跑**。
 
 
+## 2026-11-29（第五十三次会话）· 收口：trustSocket 拒符号链接叶子对齐 mcp-shell（bugbot P1/P2），取 patch 0.15.11
+
+### 〇、改动面数字
+
+`fork-diff vs v1.18.32: 4625/6775 byte-identical, 299 edited, 143 added, 1708 deleted`（与 0.15.10 完全同数——本轮 fork 源码/schema 零改动，唯一 fork 树内移动是 daemon.ts/kernel.ts/install.sh/两测试的非台账多行（守卫逻辑）+ 版本号句子/lock/CHANGELOG/SYNCLOG/pinned install line（均不进分叉面计数或属台账 allowance）。
+
+### 一、上一轮遗留核查（用内容不用分支名）
+
+`orphan`/`sc5` 两笔经字节比对**均已落地 main、分支已被前轮清理**（两远端 `ls-remote` 均无 `orphan`/`sc5`；`verify-published.ts:363` 已是"读已安装包 os/cpu/version"形状、`providers.ts`+`registry-readiness.ts` 均在 main）。README license anchor 已落地（`#license-and-attribution`，`&` 已去掉）。
+
+### 二、本轮审查发现与处置（发现 6 条 / 修复 4 / 判维持现状 2）
+
+两路并行子代理（正确性 bugbot / 安全-供应链）审全部定制面与发布通道。
+
+**安全路零 P0/P1**，2 P2/2 Info 均判维持现状（npm 通道 install-time 验 integrity 不验 provenance 签名——npm 设计本就无 install-time 签名，attestation 在发布侧已验；`curl|bash` 首次取自身脚本属该模型固有残留）。均已有缓解措施并文档化。
+
+**正确性路 6 条**：
+
+| # | 严重度 | 位置 | 缺陷 | 处置 |
+| --- | --- | --- | --- | --- |
+| 1 | **P1** | `daemon.ts:109,218,241` | `trustSocket` 拒符号链接叶子——同一 socket 信任根两侧尺子不一致，opencode 侧 `read` 仍 `statSync` 跟随叶子，`SocketEvidence` 缺 `isSymbolicLink`（mcp-shell `546775ff` 已修，opencode 侧漏） | **已修**：`lstat` 判叶子，`isSymbolicLink()` 先于 `isSocket()` 拒绝，补固定点用例，反向变异 `if (false && socket.isSymbolicLink())` 证明该用例会红（实测 1 fail 点名 symlink 用例） |
+| 2 | **P1** | `daemon.ts:121` | 注释虚假声称"MCP shell 读同一 env var"——两侧分别是 `GLASSPANE_SOCKET`（本侧）与 `GLASSPANE_ENGINE_SOCK`（mcp-shell 侧），误导致维护者以为设一个配另一个 | **已修**：注释明说"两名字按设计不同，设一个不配另一个"。brand lineage +1（`GLASSPANE_ENGINE_SOCK` 在注释点名另一侧），按既有先例 `--lineage-note` 留痕 |
+| 3 | **P2** | `scripts/install.sh:163-170,631` | `--version` 形状校验与 API-resolved tag 分支判据宽窄不一（`[0-9]*.[0-9]*.[0-9]*` 接受 `1..2`/`...`/`1.2.3.4.5`；API 分支 `[0-9]*.[0-9]*` 只两段） | **已修**：统一到精确谓词 `is_published_version`（`^[0-9]+\.[0-9]+\.[0-9]+$`），flag 分支与 API 分支两条入口同判 |
+| 4 | **P2** | `kernel.ts:111-125` | `zeroPlannedCoverage` 手建 zero-planned context 未由 kernel shape 校验，totals 算术在 fork 侧手算，kernel 输出语义变更会静默漂移 | **已修**：由 kernel 自身 `DimensionContextSchema.parse` 回环校验（kernel 暴露该 schema），补 round-trip 守卫用例，反向变异（绕过 schema）证明该用例会红（实测 1 fail/2 pass 点名该用例） |
+| 5 | Info | `hook-liveness.mjs:230-235` | `stripComments` 逐行调用，多行块注释未剥离 | **判维持现状**：bugbot 误读——`stripComments` 用 `[\s\S]*?` 跨行匹配，第 124 行整文件调用会剥离块注释（仅第 232 行逐行调用用于窗口内行，不影响 hook 名剥离） |
+| 6 | Info | `registry.ts:300-301` | `reserved` 大小写不敏感守卫（`startsWith("gp_")` 过滤后 `reserved.has(item.id)` 精确匹配，`GP_act` 即使绕过 `startsWith` 也不与真实 builtin id 冲突） | **判维持现状**：无实际 bypass，bugbot 自承"no actual bypass today" |
+
+### 三、闸读数（本机实测）
+
+`fork-diff --check/--record` 绿（299/143/1708，四桶同数，no divergence）；`tool-surface --check/--record` 面 A 13046/21.27% 面 B 14560/23.73%（crossing 已花，LOC 棘轮守，面 B +21 因新增 symlink 守卫用例 + kernel 0.1.20 追平 `--record`）；`surface-semantics` 绿（3/3 正对照，0 hit/23 file）；`brand-surface --check/--record` 绿（正对照 8/8，lineage 9698→9699 按先例 `--lineage-note` 留痕）；`product-surface --check` 绿（**6642 agreement/0 problem @0.15.11**）；`hook-liveness` 绿（21 hook 无漂移，2/2 binding sites）；`kernel-pin --check` 绿（**0.1.20** + 26 文件）；`kernel-conformance` 16 fixture 全 oracle+golden；fork 包内固定点测试 opencode surface **83 pass/0 fail**（含新 symlink 固定点）+ compaction **50 pass/0 fail**（含新 round-trip 固定点）+ tui **37 pass/0 fail**；`publish.ts --dry-run` 绿（glasspane-harness-0.15.11.tgz packs cleanly）。
+
+### 四、替用户做的决定
+
+- **取 patch 0.15.11**（依据：refs/tags/v* immutable，已发布 v0.15.10 背后的树 ≠ 主干 fork 子树——daemon.ts/kernel.ts/install.sh/两测试的非台账守卫逻辑，只能由切新号清。pre-1.0 语义：纯修复取 patch）。回滚：`git revert 91b23d77`。
+- **brand lineage 9699 `--lineage-note` 留痕**（依据：daemon.ts P1#2 注释点名 `GLASSPANE_ENGINE_SOCK` 修正虚假对齐，是 P1 修复的必要产出，按 9616/9617/9618 先例留痕；shipped code 零新品牌 hit）。
+- **tool-surface 面 B +21 `--record`**（依据：本轮新增 symlink 固定点守卫用例 + kernel 0.1.20 追平，LOC 棘轮守仍红不了，`--record` 是本轮自己造成的有意变化）。
+
+### 五、未观测
+
+- 真 TUI 会话观感、M2 `logged` 分支证据成包真轮次、真模型轮次、`gp_*` 工具面真机轮次（需 daemon 权限席位）：本机无 daemon/模型（物理边界）。补命令：`glasspaned` 起后跑一次 `gp_act`（带 evidencePack 的方法）看 TUI `glasspaneRow` 渲染与 `metadata.decisionLog.status == "logged"`。
+- 端到端安装与验签（`npm install -g`/curl 兜底验 SHA256+GPG/`verify-published.ts <X.Y.Z>`）：见【最终汇报】物理边界。
+
+
 ## 2026-11-27（第五十二次会话）· 纯审查轮，零产品代码改动，不取号
 
 ### 〇、改动面数字

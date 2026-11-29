@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs"
 import net from "node:net"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -235,7 +235,7 @@ describe("which socket this process may believe", () => {
     // every ownership check compare against a fiction.
     const dir = stateRoot()
     const socket = path.join(dir, "engine.sock")
-    const evidence = { uid: 501, mode: 0o600, isSocket: () => true }
+    const evidence = { uid: 501, mode: 0o600, isSocket: () => true, isSymbolicLink: () => false }
     try {
       const refusal = Daemon.trustSocket(socket, () => evidence, null)
       expect(refusal, "a runtime with no uid was trusted").not.toBeNull()
@@ -335,6 +335,36 @@ describe("which socket this process may believe", () => {
     }
   })
 
+  test("a symlink leaf is refused before it is followed, matching the engine's own bind-side rule", () => {
+    // The engine refuses to bind a socket whose directory path crosses a symlink
+    // (`SocketDirectoryRule.leafSymlinkDefect`). If the client trusted a symlink leaf, an
+    // attacker who could write a symlink into the engine's state root could point this surface
+    // at a socket they control while every ownership/mode check measured the (clean) target.
+    // The leaf is `lstat`-ed, so the symlink itself is what gets judged — not what it points at.
+    const dir = stateRoot()
+    const real = path.join(dir, "real.sock")
+    const target = path.join(dir, "engine.sock")
+    writeFileSync(real, "not a socket the daemon bound\n")
+    symlinkSync(real, target)
+    try {
+      const refusal = Daemon.trustSocket(target)
+      expect(refusal, "a symlink leaf was accepted as an engine socket").not.toBeNull()
+      if (!refusal) return
+      expect(refusal.code).toBe("GP_E_SOCKET_TRUST")
+      expect(refusal.message).toContain("symbolic link")
+      expect(refusal.message).toContain(target)
+      expect(refusal.remedy).toContain("rm")
+      expect(refusal.remedy.length).toBeGreaterThan(0)
+      // The default path (real daemon) is unaffected: a regular socket has
+      // `isSymbolicLink() === false`, so it still reaches the isSocket check below.
+      const regular = Daemon.trustSocket(path.join(dir, "real.sock"))
+      expect(regular).not.toBeNull()
+      if (regular) expect(regular.message).toContain("not a socket")
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   test("nothing at the path is the daemon-not-running answer, which this rule does not own", () => {
     // ENOENT deliberately answers "nothing to say": the transport renders it as
     // GP_E_ENGINE_UNREACHABLE with the restart command, and the three tests above that pin that
@@ -357,8 +387,8 @@ describe("which socket this process may believe", () => {
     const me = thisEuid()
     const foreign = (target: string): Daemon.SocketEvidence =>
       target === dir
-        ? { uid: 0, mode: 0o700, isSocket: () => false }
-        : { uid: 0, mode: 0o600, isSocket: () => true }
+        ? { uid: 0, mode: 0o700, isSocket: () => false, isSymbolicLink: () => false }
+        : { uid: 0, mode: 0o600, isSocket: () => true, isSymbolicLink: () => false }
     try {
       const refusal = Daemon.trustSocket(socket, foreign, me)
       expect(refusal, "a socket owned by uid 0 was accepted").not.toBeNull()
@@ -369,8 +399,8 @@ describe("which socket this process may believe", () => {
       // The directory being the foreign one is a separate verdict, naming the directory.
       const dirOnly = (target: string): Daemon.SocketEvidence =>
         target === dir
-          ? { uid: 0, mode: 0o700, isSocket: () => false }
-          : { uid: me, mode: 0o600, isSocket: () => true }
+          ? { uid: 0, mode: 0o700, isSocket: () => false, isSymbolicLink: () => false }
+          : { uid: me, mode: 0o600, isSocket: () => true, isSymbolicLink: () => false }
       const byDir = Daemon.trustSocket(socket, dirOnly, me)
       expect(byDir, "a socket in a directory owned by uid 0 was accepted").not.toBeNull()
       if (!byDir) return
@@ -388,11 +418,11 @@ describe("which socket this process may believe", () => {
     const me = thisEuid()
     const denied = (target: string): Daemon.SocketEvidence => {
       if (target === socket) throw Object.assign(new Error("denied"), { code: "EACCES" })
-      return { uid: me, mode: 0o700, isSocket: () => false }
+      return { uid: me, mode: 0o700, isSocket: () => false, isSymbolicLink: () => false }
     }
     const deniedDir = (target: string): Daemon.SocketEvidence => {
       if (target === dir) throw Object.assign(new Error("denied"), { code: "EACCES" })
-      return { uid: me, mode: 0o600, isSocket: () => true }
+      return { uid: me, mode: 0o600, isSocket: () => true, isSymbolicLink: () => false }
     }
     try {
       const socketDenied = Daemon.trustSocket(socket, denied, me)
@@ -1163,7 +1193,8 @@ describe("the declared review dimension (scenario 2, recorded half)", () => {
     const source = readFileSync(path.join(import.meta.dirname, "..", "..", "src", "tool", "glasspane", "index.ts"), "utf8")
     expect(source).toContain('import { DIMENSION_ID_LIMITS, validateDimension')
     const binding = readFileSync(path.join(import.meta.dirname, "..", "..", "src", "tool", "glasspane", "kernel.ts"), "utf8")
-    expect(binding).toContain("DIMENSION_ID_MAX_LENGTH, DIMENSION_ID_PATTERN } from \"iterate-kernel/dimension-context\"")
+    expect(binding).toContain("DIMENSION_ID_MAX_LENGTH,")
+    expect(binding).toContain('} from "iterate-kernel/dimension-context"')
     expect(DIMENSION_ID_LIMITS.pattern.source).toBe("^[a-z0-9]+(?:-[a-z0-9]+)*$")
     expect(DIMENSION_ID_LIMITS.maxLength).toBe(64)
   })

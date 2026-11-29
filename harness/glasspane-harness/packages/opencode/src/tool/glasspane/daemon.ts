@@ -12,7 +12,7 @@
  * A response is either `{id, result}` or `{id, error:{code, message, remedy}}`.
  */
 import { Effect } from "effect"
-import { statSync, type Stats } from "node:fs"
+import { lstatSync, statSync, type Stats } from "node:fs"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
@@ -106,7 +106,7 @@ export interface LocationRejection {
  * without forging an entire inode — the ownership branches cannot be produced by an unprivileged
  * process, and a rule whose only exercised path is the friendly one has not been tested.
  */
-export type SocketEvidence = Pick<Stats, "uid" | "mode" | "isSocket">
+export type SocketEvidence = Pick<Stats, "uid" | "mode" | "isSocket" | "isSymbolicLink">
 
 export type SocketLocation =
   | { readonly ok: true; readonly socket: string; readonly stateRoot: string }
@@ -117,9 +117,12 @@ export type SocketLocation =
  * resolution rule for both, consulted by this module before it connects and by
  * `kernel.ts` before it refuses to write next to the engine.
  *
- * Deliberately NOT a copy of the engine's constant: the MCP shell reads the same env
- * var, and the default path follows the documented convention, so neither surface
- * carries a hard-coded path that can drift from the other.
+ * Deliberately NOT a copy of the engine's constant. The MCP shell reads its own
+ * variable, `GLASSPANE_ENGINE_SOCK` (`mcp-shell/src/engine-client.ts`); this surface reads
+ * `GLASSPANE_SOCKET`. They are different names by design — the two surfaces ship in
+ * different packages and a caller points each at the engine explicitly — so neither carries a
+ * hard-coded path that can drift from the documented default. It also means setting one
+ * variable does NOT configure the other: point both at the daemon when you use both.
  *
  * A relative `GLASSPANE_SOCKET` is refused rather than resolved. `glasspaned` passes
  * `--socket-path` straight through (`StateRoot.engineSocketPath`), so a relative name
@@ -215,7 +218,7 @@ function failure(code: string, message: string, remedy: string): DaemonReply {
  */
 export function trustSocket(
   target: string,
-  read: (p: string) => SocketEvidence = statSync,
+  read: (p: string) => SocketEvidence = (p) => (p === target ? lstatSync(p) : statSync(p)),
   euid: number | null = process.geteuid?.() ?? null,
 ): LocationRejection | null {
   if (euid === null) {
@@ -235,6 +238,14 @@ export function trustSocket(
       code: "GP_E_SOCKET_TRUST",
       message: `the engine socket at ${target} could not be inspected (${(error as NodeJS.ErrnoException).code ?? "unknown error"}), so this process cannot say whether the thing listening there is the engine`,
       remedy: `make the path readable for a stat with \`ls -ld ${target}\`; if the background service owns it, bring it up with \`launchctl kickstart -k gui/\$(id -u)/com.glasspane.daemon\` and retry`,
+    }
+  }
+
+  if (socket.isSymbolicLink()) {
+    return {
+      code: "GP_E_SOCKET_TRUST",
+      message: `${target} is a symbolic link — the engine socket path must not be one: \`stat\`, \`chmod\` and \`bind()\` all follow it, so trusting this path would let another account's listener be reached through it while every check here measures the target instead of the leaf (the same rule the engine applies to its own socket directory, \`SocketDirectoryRule.leafSymlinkDefect\`)`,
+      remedy: `replace the symlink with a real socket path: remove it (\`rm ${target}\`) and point GLASSPANE_SOCKET at the socket the daemon binds (default ${path.join(os.homedir(), ".glasspane", "engine.sock")}); \`launchctl print gui/$(id -u)/com.glasspane.daemon\` reads the running job's arguments and is how to find that root without restarting anything`,
     }
   }
 

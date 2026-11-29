@@ -8,6 +8,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); the product 
 semantic versioning starting at `0.1.0` (pre-1.0: the surface may still move, the evidence
 contract does not).
 
+<!-- [Unreleased] 保留注释行，本轮归入 [0.15.11] -->
+
+## [0.15.11] — 2026-11-29
+
+> **取 patch**：唯一产品面改动是三处安全/结构守卫对齐（fork 子树内，非台账）。① `trustSocket` 拒符号链接叶子，
+> 对齐 mcp-shell `546775ff`（bugbot 审出的 P1——同一 socket 信任根两侧尺子不一致，opencode 侧 `read` 仍
+> `statSync` 跟随叶子，`SocketEvidence` 缺 `isSymbolicLink`；修后 `lstat` 判叶子，`isSymbolicLink()` 先于
+> `isSocket()` 拒绝，并补一条固定点用例，反向变异（`if (false && socket.isSymbolicLink())`）证明该用例会红）。
+> ② 同文件注释声称"MCP shell 读同一 env var"是虚假对齐：两侧分别是 `GLASSPANE_SOCKET`（本侧）与
+> `GLASSPANE_ENGINE_SOCK`（mcp-shell 侧），改注释明说"两名字按设计不同，设一个不配另一个"（bugbot P1）。
+> ③ `scripts/install.sh` 的版本形状校验统一到一条精确谓词 `is_published_version`（`^[0-9]+\.[0-9]+\.[0-9]+$`），
+> flag 分支与 API-resolved tag 分支两条入口同判，拒 `1..2`/`...`/`1.2.3.4.5`（bugbot P2，原两分支形状判据宽窄不一）。
+> ④ `zeroPlannedCoverage` 手建的 zero-planned context 由 kernel 自身 `DimensionContextSchema.parse` 回环校验，
+> 拒绝 shape 漂移（bugbot P2，补 round-trip 守卫用例，反向变异（绕过 schema）证明该用例会红）。
+> ⑤ Info 两条判维持现状：`hook-liveness` 多行块注释（`stripComments` 用 `[\s\S]*?` 跨行匹配，
+> bugbot 误读"逐行调用只对单行生效"；实测整文件调用会剥离）；`registry.ts` reserved 大小写不敏感守卫
+> （`reserved.has(item.id)` 精确匹配，`GP_act` 即使绕过 `startsWith` 过滤也不与真实 builtin id 冲突，无 bypass）。
+> **为何取号**：refs/tags/v* immutable，已发布 v0.15.10 背后的树 ≠ 主干 fork 子树（daemon.ts/kernel.ts/
+> install.sh/两测试的非台账多行），只能由切新号清。
+
 ## [0.15.10] — 2026-11-26
 
 > **取 patch**：唯一产品面改动是把 fork docs 里 `docs/kernel-integration.md` 的内核 provenance 戳记
