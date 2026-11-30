@@ -3,6 +3,45 @@
 一次同步一条，倒序。每条必须给出：**改动面数字**（`fork-diff` 输出）、**跑了哪些闸、结果如何**、**没跑的部分照实写没跑**。
 
 
+## 2026-11-30 · patch 0.15.15 —— 文档把内核 pin 写死成旧号（审查发现），取 patch
+
+### 〇、改动面数字
+
+`fork-diff vs v1.18.32: 4625/6775 byte-identical, 299 edited, 143 added, 1708 deleted`（与 0.15.14 同数——两条改动都是"删掉注释/散文里的字面版本号"，不增不减源码行数；`fork-diff` 四桶计数不动，金样同批 `--record` 追平双侧哈希）。
+
+### 一、本轮修的缺陷（发现 2 条 / 修复 2 / 未修 0）
+
+两条都由本轮审查跑出（`review-bugbot` 读定制面 + `review-security` 读发布/供应链面）。纪律依据：FORK.md "measure, don't guess" —— 文档/注释不得留一个会漂移的第二真相源。
+
+| # | 位置 | 缺陷 | 处置 |
+| --- | --- | --- | --- |
+| 1 | `packages/opencode/src/tool/glasspane/kernel.ts:11` | 头注把 pin 写死 `0.1.7`（"as this line was written 2026-10-14"），真源已是 `0.1.20`；`product-surface` 核 lock/依赖行但不管注释字面 | **已修**：改为故意不引字面，随本版 0.15.15 发出 |
+| 2 | `docs/kernel-integration.md:71/87/179` | 同文档引 `0.1.7`/`0.1.8`，而 201 行已引 `0.1.20` | **已修**：三处改为引真源 `kernel-pin.json`，随本版发出 |
+
+**审查里判定维持现状的（写下依据，不算未修）：**
+
+- `review-security` P2「首条 `curl | bash` 未验签」：这是 inherent 残留，已有 tag-immutability ruleset 作补偿控制，脚本自己也声明"cannot vouch for its FIRST fetch"。加固（给 installer 本身发签名）属**新增产品面**，按范围纪律不在本轮扩。维持现状。
+- `review-security` P2「`ghostty-web` github 依赖无内容哈希」：FORK.md「不改依赖源」那一条已是**既有的明文决定**（换成 npm 版等于在承诺逐字节可追溯的 fork 里塞进未验证的依赖漂移）。给 git 依赖加 sha256 pin 属增强、非缺口。维持现状。
+- `review-bugbot` Info「`present()` ok/refusal 键集不等（origin symbol 仅 success 有）」：`refused()` 故意不带 provenance 标记（`daemon.ts`），行为正确，是注释与实现措辞差；不改代码，仅记录。
+
+### 二、跑了哪些闸、结果如何
+
+六把尺子从主仓根：`fork-diff` 四桶 `299/143/1708`（金样同批 `--record` 追平）、`tool-surface` 面 A/B 无增长、`surface-semantics` 0 hit、`brand-surface` 血缘 9699/3358 不变、`product-surface` **6642 一致 / 0 问题**、`hook-liveness` 21 hooks 无漂移。
+`kernel-pin --check`：`iterate-kernel@0.1.20` + 26 契约文件逐条 sha256 对。
+`kernel-conformance`：16 fixture 全对金样。
+fork 固定点测试：opencode `240 pass / 0 fail`（含钉 `EngineMethod` 的 provider-registration）、tui `37 pass / 0 fail`；typecheck 四包（opencode/tui/sdk-js/plugin）干净。
+`product-surface` 升号后自己抓出三处未跟随真源（`installer-curl-pinned`/`lock-version`/`docs/install.md`）→ 逐条改对；`bun install --frozen-lockfile` 实跑 1500 installs / no changes。
+主仓公共闸：`check-workflows --self-test` 48 用例、`check-workflows` 5 workflow 干净、`check-doc-links` 275 内链/46 外链无死链。
+
+### 三、没跑的部分（照实写）
+
+- 整包构建 `bun run build --single`：**未跑**（>10 分钟；本轮只改注释/文档+版本号，不触发布面；darwin 二进制由 release 流程的 `binaries` lane 构建并 `checksums`+GPG 签名）。
+- 真机 `gp_*` 工具面：**未观测**（需 `glasspaned` 在跑；与本轮文档改动无关）。
+
+### 四、发布
+
+patch 取号依据：零源码行为改动，仅文档/注释 + 版本号跟随 ⇒ patch。三格（split/tag/Release/npm）见本条后续补记。
+
 ## 2026-11-29（第五十三次会话续三）· 吸收内核戳记 0.1.19→0.1.20，取 patch 0.15.14
 
 ### 〇、改动面数字

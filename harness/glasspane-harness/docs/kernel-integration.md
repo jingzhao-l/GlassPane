@@ -68,7 +68,7 @@ Three accounting consequences are worth naming:
 
 - `tool-surface.mjs` no longer excludes any kernel lines, because there are none in the tree:
   the vendored exclusion is **0 files / 0 lines** (it was 11 files / 1,464 lines). The golden
-  now records `kernel: {package: iterate-kernel, version: 0.1.8}` under `surfaces.fork`
+  now records `kernel: {package: iterate-kernel, version: <the pin, whatever contracts/kernel-pin.json records>}` under `surfaces.fork`
   (`harness/contracts/tool-surface.json`, observed 2026-10-18) so the change of caliber is
   readable on the ruler rather than only in a commit message. And the guard inverted:
   `measureFork` **refuses** the tree if `packages/opencode/vendor/kernel` reappears, because
@@ -84,7 +84,7 @@ Three accounting consequences are worth naming:
   exists to remove. `--target=repo` retired on the same shape, on 2026-10-18: the `kernel/`
   code mirror existed for `mcp-shell`'s `file:../kernel` dependency, and `mcp-shell` now
   consumes the published package, so the mirror lost its last consumer — and nothing ever
-  provenanced `kernel/src`, which is how it sat on 0.1.7 while the registry served 0.1.8. The
+  provenanced `kernel/src`, which is how it sat on a stale pin while the registry served a newer one. The
   script now takes no working mode: **both** targets print one refusal and exit 2, naming
   three replacement commands (corpus → `node scripts/check-kernel-corpus.mjs --record`; fork
   pin → `node harness/glasspane-harness/script/kernel-pin.mjs --record`; behaviour →
@@ -176,7 +176,7 @@ for any R40 scenario; every one of them was blocked on kernel API work first.
   registry package whose version, lock integrity and per-file contract hashes are pinned by
   `contracts/kernel-pin.json` (its `corpus`: 26 entries as recorded on 2026-10-18).
 - **Publishing: done by the iterate side, and consumed here.** The version this fork resolves
-  is whatever `contracts/kernel-pin.json` records — 0.1.8 as of its 2026-10-18 recording, and
+  is whatever `contracts/kernel-pin.json` records — the number lives there, not here — and
   `packages/opencode/package.json`'s dependency line is checked against that number by
   `product-surface.mjs`. At the 2026-10-08 switch it was `0.1.3` (0.1.1 → 0.1.2 added the
   contract corpus to the tarball; 0.1.2 → 0.1.3 added `evidence-decision.ok-01.json`, the

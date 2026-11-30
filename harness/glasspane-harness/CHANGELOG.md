@@ -8,7 +8,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); the product 
 semantic versioning starting at `0.1.0` (pre-1.0: the surface may still move, the evidence
 contract does not).
 
-<!-- [Unreleased] 保留注释行，本轮归入 [0.15.14] -->
+<!-- [Unreleased] 保留注释行，本轮归入 [0.15.15] -->
+
+## [0.15.15] — 2026-11-30
+
+> **取 patch**：两条文档把内核 pin 写死成旧版本号（"measure, don't guess" 纪律 = 文档不得留第二真相源），
+> 由本轮代码审查（review-bugbot + review-security）发现。
+
+**修掉的是什么（发现 2 条 / 修复 2 / 未修 0）：**
+
+- `src/tool/glasspane/kernel.ts:11`：头注把 pin 写死成 "`0.1.7 as this line was written 2026-10-14`"，而真源
+  `contracts/kernel-pin.json` 已是 `0.1.20`（`product-surface` 会核对 lock/依赖行，但注释里的字面不受任何闸管）。
+  改为故意不引任何字面（"the number lives there, not here, so this comment deliberately quotes none"），
+  留下一处会漂移的第二真相源。
+- `docs/kernel-integration.md`：同一份文档在不同段落引了 `0.1.7` / `0.1.8`（第 71、87、179 行），而第 201 行已引
+  `0.1.20`。三处改为不引字面（引真源 `kernel-pin.json`），把"哪次录制"与"哪个 pin"分开。
+
+**怎么证的（发现即测）：**
+
+- review-bugbot 逐文件读定制面；review-security 读发布/供应链面（两条 P2 均为既有补偿控制下的残留，另见下方 SYNCLOG 决定）。
+- 重跑六把尺子 + `product-surface`：6642 条一致 / 0 问题（升号后 `product-surface` 自己抓出
+  `installer-curl-pinned`/`lock-version`/`docs/install.md` 三处未跟随真源 → 逐条改对）。
+- fork 固定点测试 `240 pass / 0 fail`（含 provider-registration 那条钉 `EngineMethod` 的用例），typecheck 四包干净。
+- 版本线两处（`product.json` 真源 + `packages/opencode/package.json` 跟随）+ `bun.lock` + 四处 pinned install URL
+  （README 双语、`product.json`、`scripts/install.sh`、`docs/install.md`）同批跟随 `0.15.15`；
+  `bun install --frozen-lockfile` 实跑 1500 installs / no changes。
+
+**未观测（物理边界）**：整包构建 `bun run build --single` 未跑（>10 分钟，本轮仅改文档/注释，不触发分叉面）；
+darwin arm64/x64 二进制与 npm 端到端由 release 流程与 verify-published 覆盖。
 
 ## [0.15.14] — 2026-11-29
 

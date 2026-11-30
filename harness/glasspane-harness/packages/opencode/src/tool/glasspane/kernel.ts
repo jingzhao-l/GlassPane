@@ -8,7 +8,7 @@
  * `script/kernel-vendor.mjs`, because the recorded release policy was "not published
  * separately; consumers inline it" (P6 §13, P4 §33.2). That policy was reversed on the
  * iterate side: the kernel is `iterate-kernel` on npm, and this file now resolves it as
- * a semver dependency (the pinned version is whatever `contracts/kernel-pin.json` says — 0.1.7 as this line was written 2026-10-14, and the number lives in that file, not here). The switch was
+ * a semver dependency (the pinned version is whatever `contracts/kernel-pin.json` says — the number lives there, not here, so this comment deliberately quotes none). The switch was
  * one import line here — which is the claim this comment used to make as a hope and can
  * now make as a fact.
  *
