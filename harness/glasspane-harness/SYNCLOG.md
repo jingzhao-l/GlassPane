@@ -38,9 +38,26 @@ fork 固定点测试：opencode `240 pass / 0 fail`（含钉 `EngineMethod` 的 
 - 整包构建 `bun run build --single`：**未跑**（>10 分钟；本轮只改注释/文档+版本号，不触发布面；darwin 二进制由 release 流程的 `binaries` lane 构建并 `checksums`+GPG 签名）。
 - 真机 `gp_*` 工具面：**未观测**（需 `glasspaned` 在跑；与本轮文档改动无关）。
 
-### 四、发布
+### 四、发布（三格齐 · v0.15.15）
 
-patch 取号依据：零源码行为改动，仅文档/注释 + 版本号跟随 ⇒ patch。三格（split/tag/Release/npm）见本条后续补记。
+| 格 | 值 |
+| --- | --- |
+| 主仓 main | `7ea6497d`（`[gp] fix(docs): …` 12 files, fork-diff 金样同提交追平）已推 origin |
+| split main | `22a3d18a`（tree-hash `6f6ba5c9…` 与 `HEAD:harness/glasspane-harness` 逐字相等后推 harness main） |
+| tag | `refs/tags/v0.15.15` 签名 tag（`git tag -s -m`，`git tag -v` Good signature 89D88B1D043A1298）推 harness |
+| Release | 非草稿，`targetCommitish=22a3d18a`（显式被 tag 的 split commit，非分支名），6 资产：darwin-arm64/x64 zip 各带 `.asc`、`SHA256SUMS.txt` 带 `.asc` |
+| registry | 三包 `--prefer-online` 实测均 `0.15.15`（wrapper + darwin-arm64 + darwin-x64），`dist-tags.latest=0.15.15` |
+
+**发布 CI（run `46343417375` push / `46343981150` dispatch）**：push 那条 `version-check`+`binaries`+`checksums`+GPG+`Make the release visible` 全绿（5m15s）。dispatch 那条首跑 darwin-x64 的 `bun install` 红在 **44 个跨平台 optional deps 的 tarball 下载/IntegrityCheckFailed**（npm registry 瞬时抖动，非代码缺陷；darwin-arm64 同刻已发布成功）→ `gh run rerun --failed` 复通，二跑 darwin-x64 4m48s / wrapper 4m33s / `install the published bytes and run them` 2m4s 全绿。
+
+**端到端（本机真跑）**：
+- `verify-published.ts 0.15.15` 全 ok：registry 可读 1 look、两平台包可读、装进临时前缀、`glasspane-harness --version`/`gp-harness --version` 均 `0.15.15`、装好的 manifest os/cpu/version 与 product platform block 对齐、registry integrity hash、**provenance attestation（slsa.dev/provenance/v1）**、发布物内 MCP SDK patch 8/8、内嵌 web app 真在 serve（content-type=text/html）。
+- npm 一键通道：`npm i -g --prefix ~/.local glasspane-harness@0.15.15` 成功，两 bin `--version` 均 `0.15.15`（npm≥11 `allow-scripts` 首装提示＝文档已知文案）。
+- curl 兜底通道（真验签）：拉 `v0.15.15/scripts/install.sh` 到临时前缀再跑，强制走 release-asset fallback ⇒ `[OK] sha256 verified against SHA256SUMS.txt` + `[OK] GPG provenance verified: signing key 0929EA31DF4F7429F63FC53189D88B1D043A1298` + `glasspane-harness --version -> 0.15.15`。`--version` 钉 tag 不钉 `latest`，asset/SHA256SUMS/.asc 全从 `releases/download/v0.15.15/` 读（不读 moving latest）。
+
+**未观测（物理边界）**：`gp_*` 工具面真机走查需 `glasspaned` 在跑 + Accessibility 席位，与本轮文档改动无关，照实标未观测。npm publish 的 `staged-only → approve` 这次未被触发（首跑 darwin-x64 建包阶段就红，与 stage 无关）。
+
+patch 取号依据：零源码行为改动，仅文档/注释 + 版本号跟随 ⇒ patch。
 
 ## 2026-11-29（第五十三次会话续三）· 吸收内核戳记 0.1.19→0.1.20，取 patch 0.15.14
 
