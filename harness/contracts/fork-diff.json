@@ -2,7 +2,7 @@
   "baseTag": "v1.18.32",
   "forkPath": "harness/glasspane-harness",
   "referenceClone": ".external/opencode",
-  "observedAt": "2026-12-01",
+  "observedAt": "2026-12-02",
   "counts": {
     "identical": 4625,
     "edited": 299,
@@ -2199,7 +2199,7 @@
     {
       "file": "bun.lock",
       "upstreamHash": "7b1f4b0e90c6b7c4269e9c2ff13b893ed2200f5c",
-      "forkHash": "989ab8031cac5ea51ee8946cc8757b7a68437590"
+      "forkHash": "88c958488abc21182317d0da484efb994967021d"
     },
     {
       "file": "bunfig.toml",
@@ -2814,7 +2814,7 @@
     {
       "file": "packages/opencode/package.json",
       "upstreamHash": "3a44b8729b9f8eec7fbeffcd12fac65701327f5e",
-      "forkHash": "0524a5f032f3c04ed89895b27ddf236e4e127b67"
+      "forkHash": "f8f0204462b882d196fe4355c376915ef6ac1227"
     },
     {
       "file": "packages/opencode/script/build.ts",
@@ -2969,7 +2969,7 @@
     {
       "file": "packages/opencode/src/config/config.ts",
       "upstreamHash": "9e10b67fe703609a3ccf243ebe1801bf338961d3",
-      "forkHash": "18f6ae972eab0d7542e5902b19bb418037f00ba2"
+      "forkHash": "2ab54aa09bca9f4c48863cbef777fb3107ed88a2"
     },
     {
       "file": "packages/opencode/src/config/managed.ts",
@@ -3214,7 +3214,7 @@
     {
       "file": "packages/opencode/test/config/config.test.ts",
       "upstreamHash": "8d5baede50fdb357619c6564942047eabc84275a",
-      "forkHash": "615e63b740c1d816a1b6c3b08ab725302b36bb44"
+      "forkHash": "885522c0bda66ad0faefe9fe90da20eaa089469b"
     },
     {
       "file": "packages/opencode/test/config/v2-compat.test.ts",
@@ -3609,7 +3609,7 @@
     {
       "file": "README.md",
       "upstreamHash": "b5a4c8ddd9794e8c20bd287603bfa0c336522796",
-      "forkHash": "f264194341d2daa0035e9874404127ecd8206f08"
+      "forkHash": "8ba4e2f8799419794be8da1c112774221049dc56"
     },
     {
       "file": "script/beta.ts",
@@ -3841,7 +3841,7 @@
     },
     {
       "file": "CHANGELOG.md",
-      "forkHash": "6a4f7e18f975667747d77acdc9220c37db591279"
+      "forkHash": "9193b2f41cef5dae8cbb89a41997b235e718ee2f"
     },
     {
       "file": "contracts/dependency-floors.json",
@@ -3877,7 +3877,7 @@
     },
     {
       "file": "docs/install.md",
-      "forkHash": "b98aa6ac9db9818d8a77b24c28bc142bbd4da45d"
+      "forkHash": "abd3e09744552a9b406db0d85e2bc4f8c818085c"
     },
     {
       "file": "docs/kernel-integration.md",
@@ -3953,7 +3953,7 @@
     },
     {
       "file": "packages/opencode/script/registry-readiness.ts",
-      "forkHash": "56de70f0b6191fd27e561a25e3bb4539af837471"
+      "forkHash": "8b26cb63c32621e8a8e87664ecd9ccbed54388ee"
     },
     {
       "file": "packages/opencode/script/release-assets.ts",
@@ -3961,7 +3961,7 @@
     },
     {
       "file": "packages/opencode/script/verify-published.ts",
-      "forkHash": "2095e02c3a0164ba6890f18de96a7ca565839212"
+      "forkHash": "462d925279d5ef59778bad32229efcb772e22405"
     },
     {
       "file": "packages/opencode/src/plugin/glasspane-compaction.ts",
@@ -4121,7 +4121,7 @@
     },
     {
       "file": "packages/opencode/test/script/registry-readiness.test.ts",
-      "forkHash": "b10c05da3f55f8648b60eb7880e0bf732c2974ea"
+      "forkHash": "1cdef4a9ccb6d455a8e84cf0c24f05b1e90d6cb3"
     },
     {
       "file": "packages/opencode/test/script/release-assets.test.ts",
@@ -4189,11 +4189,11 @@
     },
     {
       "file": "product.json",
-      "forkHash": "a99692c54c2e19beb58ad3f79a1e6cd4eec819c3"
+      "forkHash": "0c308c6b4df728d147c6b58b9eaf2977faf4d048"
     },
     {
       "file": "README.zh-CN.md",
-      "forkHash": "894456a8f7a7682e1c0b6d7d7edaae1147d36569"
+      "forkHash": "ad12491a99332c0aba5e32766ace2e73e1078cd4"
     },
     {
       "file": "script/assert-ci-green.mjs",
@@ -4229,11 +4229,11 @@
     },
     {
       "file": "scripts/install.sh",
-      "forkHash": "1ca1adefc17db8fee9e0221e81d28751566b105b"
+      "forkHash": "cf32d510b8894af829352a6650fff4e2ed17322f"
     },
     {
       "file": "SYNCLOG.md",
-      "forkHash": "b22ad0d7a9456a8e9ec49c12f7279ca5854f9c5c"
+      "forkHash": "f222ad755338572024f5a4b3d684f0bfe916dda9"
     }
   ]
 }

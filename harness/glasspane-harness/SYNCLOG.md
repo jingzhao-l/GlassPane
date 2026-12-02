@@ -3,7 +3,45 @@
 一次同步一条，倒序。每条必须给出：**改动面数字**（`fork-diff` 输出）、**跑了哪些闸、结果如何**、**没跑的部分照实写没跑**。
 
 
-## 2026-11-30 · patch 0.15.15 —— 文档把内核 pin 写死成旧号（审查发现），取 patch
+## 2026-12-02 · patch 0.15.16 —— 收口树上遗留批次（managed 目录优先级反序 + 发布闸两处诚实性），取 patch
+
+### 〇、改动面数字
+
+`fork-diff vs v1.18.32: 4625/6775 byte-identical, 299 edited, 143 added, 1708 deleted`（四桶计数与 0.15.15 完全一致——三条修复都在已 edited 的文件内改行为/加注释，未增删文件；金样同批 `--record` 追平双侧哈希与 `observedAt`）。
+
+### 一、本轮修的缺陷（发现 3 条 / 修复 3 / 未修 0）
+
+接 0.15.15 后树上遗留的未提交批次（`fork-diff observedAt` 已标 2026-12-01，6 文件 +86/-12），本轮经两路审查（bugbot 读定制面+尺子层、review-security 读发布/供应链面）复核后收口：
+
+| # | 位置 | 缺陷 | 处置 |
+| --- | --- | --- | --- |
+| 1 | `packages/opencode/src/config/config.ts:549`（managed 目录合并，第三处 file 列表） | 原先 product 名在前、legacy 名在后，让遗留 `opencode.json(c)` 在**最高信任、组织管控**的 managed 目录压过 `glasspane-harness.json(c)`——与 global 目录(~L478)、project 目录(~L297) 两处已修的"legacy 先读、product 后读、后者胜"规则相反，也与 `product.json` 的 `compatReadDirs` 声明相反 | **已修**：四名统一 legacy→product。配两枚固定点测试（product 胜 legacy；legacy-only 仍被读到，兼容不为取胜而丢弃） |
+| 2 | `packages/opencode/script/registry-readiness.ts:198` `npmAnswer` | exit 0 却不打印该字段（读到空/滞后副本）原先报 `answered value:""`，把"答了空"说成"答了" | **已修**：改判 `unaskable`（只有 E404 是关于产物的事实）。配固定点测试 |
+| 3 | `packages/opencode/script/verify-published.ts:219` 绿路谓词 | `seen === version` 过了 refuse 分支后恒真、证不了任何事（自回显） | **已修**：改为断言"确实看过一眼"（`attempts >= 1`）这一**不同的**事实；等式判定留在 refuse 分支。`pulls` 改显式初始化，不变式落到结构上。配固定点测试 |
+
+**审查里判定维持现状的（写下依据，不算未修）：**
+
+- review-bugbot P2「`verify-published` 绿路 `attempts >= 1` 也是结构恒真」：这句的职责是**观测记录**（把"看过几眼、等了多久、registry 答的是哪个版本"写进绿日志），不是 pass/fail 闸；等式的 pass-vs-refuse 判定已由上方 `if (!readiness.ok) notServed(...)` 承担。原来自回显的是把等式当谓词；现在谓词改为观测事实、等式回到判定分支，职责分清即达标。**不改**（改成 `Number.isInteger(seen)` 只是把同一事实换个写法，不增信息）。
+- review-bugbot P2「`daemon.ts:151` 从 `GLASSPANE_SOCKET` 派生 `stateRoot = path.dirname(...)` 假设 socket 是 state root 的直接子」：文档化布局就是 `<root>/engine.sock`（`StateRoot.engineSocketPath`），且派生方向的错误是**保守的**（把 state root 收窄 → `insideStateRoot` 少拒、由 trustSocket 的所有权/权限检查兜底），不放开任何写权限。**维持现状**。
+- review-bugbot Info「`session/processor.ts` 调 `permission.ask`」：上游自身代码，非 fork 权限引导；fork 侧引导正确走 `permission.asked` + `client.permission.reply`，无模块挂在死钩子上。**不适用**。
+- review-security：**无 P0/P1、无供应链缺口**。三条通道、postinstall、build/publish、release.yml GPG 硬失败+指纹交叉核、npm publish `--ref` 门、所有第三方 action 40-hex 钉死——逐面确认 guard 存在且不可跳过。curl|bash 首取不可验签（既有补偿控制：tag-immutability + commit 锚定 remedy）与 git 依赖无内容哈希（既有明文决定）**维持现状**。
+
+### 二、跑了哪些闸、结果如何（实际数字）
+
+六把尺子从主仓根：`fork-diff` 四桶 `299/143/1708` 不变（金样同批 `--record`）、`tool-surface` 面 A 21.26% 恒/面 B 23.73%→23.76% 本批 +21 LOC（同批 `--record`）、`surface-semantics` 0 hit、`brand-surface` 血缘 9699→9708 本批 +9（attribution 散文，带 note `--record`）、`product-surface` **6642 一致 / 0 问题**（升号后自己抓出 bun.lock + curl pin + docs/install.md×2 + scripts/install.sh + README 双语 共 6 处未跟随真源 → 逐条改对）、`hook-liveness` 21 hooks 无漂移。
+
+`kernel-pin --check`：`iterate-kernel@0.1.20` + 26 契约文件逐条 sha256 对；`--probe`：0.1.20 即 published latest，无漂移。`kernel-conformance`：16 fixture 全对金样。
+
+fork 固定点测试：opencode 4 文件 **214 pass / 0 fail**、`config.test.ts` **112 pass / 0 fail**（含 2 枚新 managed-dir 用例）、`registry-readiness.test.ts` **25 pass / 0 fail**（含新 exit0 空值用例）、tui **37 pass / 0 fail**。typecheck 四包（opencode/tui/sdk-js/plugin）干净 rc=0。`publish.ts --dry-run`：wrapper 干净打包、bins 可执行、optionalDependencies 对 product.json 目标矩阵。
+
+主仓公共闸：`check-workflows --self-test` 48 用例、`check-workflows` 5 workflow 干净、`check-doc-links` 275 内链/46 外链无死链。`bun install --frozen-lockfile` 实跑 1500 installs / no changes。
+
+### 三、没跑的部分（照实写）
+
+- 整包构建 `bun run build --single`：**未跑**（>10 分钟；本轮改行为/注释 + 版本号，不触发布面；darwin 二进制由 release 流程 `binaries` lane 构建并 `checksums`+GPG 签名）。
+- 真机 `gp_*` 工具面：**未观测**（需 `glasspaned` 在跑；与本轮配置合并/发布闸改动无重叠）。
+
+
 
 ### 〇、改动面数字
 

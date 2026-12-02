@@ -8,7 +8,40 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); the product 
 semantic versioning starting at `0.1.0` (pre-1.0: the surface may still move, the evidence
 contract does not).
 
-<!-- [Unreleased] 保留注释行，本轮归入 [0.15.15] -->
+<!-- [Unreleased] 保留注释行，本轮归入 [0.15.16] -->
+
+## [0.15.16] — 2026-12-02
+
+> **取 patch**：接 0.15.15 后树上遗留的未提交批次收口（`fork-diff observedAt` 已标 2026-12-01）。
+> 三条行为修复，无 CLI/产品形状变动。由本轮 `review-bugbot` + `review-security` 两路审查复核（无 P0/P1、无供应链缺口）。
+
+**修掉的是什么（发现 3 条 / 修复 3 / 未修 0）：**
+
+- `src/config/config.ts` managed 目录合并（第三处 file 列表，全局目录 / 项目目录两处已先修）：
+  原先 product 名在前、legacy 名在后，让遗留的 `opencode.json(c)` 在**最高信任、组织管控**的
+  managed 目录里压过 `glasspane-harness.json(c)`——与 `product.json` 的 `compatReadDirs` 声明、与
+  global/project 两处"legacy 先读、product 后读、后者胜"的规则相反。改为四名统一 legacy→product。
+- `script/registry-readiness.ts` `npmAnswer`：exit 0 却不打印该字段（读到空/滞后副本）原先报
+  `answered value:""`，把"答了空"说成"答了"；改判 `unaskable`（只有 E404 是关于产物的事实）。
+- `script/verify-published.ts` 绿路谓词：`seen === version` 过了 refuse 分支后恒真、证不了任何事；
+  改为断言"确实看过一眼"（`attempts ≥ 1`）这一**不同的**事实，等式判定留在 refuse 分支；
+  `pulls` 改显式初始化，让不变式落在结构上而非依赖 `notServed` 恒 exit。
+
+**怎么证的（发现即测）：**
+
+- 两路审查（bugbot 读定制面 + 尺子层；review-security 读发布/供应链面）：无 P0/P1、无供应链缺口。
+  两条 P2 判维持现状（`verify-published` 那句是观测记录非闸；daemon 从 socket 路径派生 stateRoot
+  与文档化的 `<root>/engine.sock` 布局一致、且写错方向保守），依据见 SYNCLOG。
+- 新增/更新固定点测试：managed 目录 product 胜 legacy、legacy-only 仍被读到（兼容不为取胜而丢弃）、
+  `npmAnswer` exit0 空值判 `unaskable`、绿路谓词 `attempts >= 1` 且等式仍在 refuse 分支。
+- `config.test.ts` 112 pass / 0 fail、`registry-readiness.test.ts` 25 pass / 0 fail、
+  fork 固定点 4 文件 214 pass / 0 fail、tui 37 pass / 0 fail；typecheck 四包干净。
+- 六把尺子：`fork-diff` 四桶计数不变、`tool-surface` 面 B +21 LOC（本批新代码，同批 `--record`）、
+  `surface-semantics` 0 hit、`brand-surface` 血缘 9708（+9 为本批 attribution 散文，同批带 note `--record`）、
+  `product-surface` 一致 / 0 问题、`hook-liveness` 21 hooks 无漂移。
+
+**未观测（物理边界）**：整包构建 `bun run build --single` 未跑（>10 分钟；darwin 二进制由 release
+流程 `binaries` lane 构建并 `checksums`+GPG 签名）；真机 `gp_*` 工具面需 `glasspaned` 在跑。
 
 ## [0.15.15] — 2026-11-30
 
