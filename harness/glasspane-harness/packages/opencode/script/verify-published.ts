@@ -211,12 +211,14 @@ try {
     // The observation is named whether or not it had to wait. Printing only
     // `ok npm install of the published package` left no record in a green log that the registry
     // was read first at all — and "it installed" is a different claim from "this registry could
-    // serve this version", which is the whole reason the wait exists. `waitForRegistryVersion` now
-    // only says ok when the answer IS this version, so the comparison below is the second copy of
-    // that fact rather than the only one: it stays because the line prints what was seen.
+    // serve this version", which is the whole reason the wait exists. `waitForRegistryVersion`
+    // only returns `ok` when the answer IS this version, so the branch above has already refused
+    // everything else; the predicate below therefore asserts a DISTINCT fact — that a look
+    // actually happened (attempts ≥ 1) — rather than re-comparing `seen === version`, which past
+    // this guard could never be false and so proved nothing.
     check(
       "the registry can read this published version",
-      readiness.seen === version,
+      readiness.attempts >= 1,
       `${product.name}@${readiness.seen} answered after ${readiness.attempts} look(s), ${Math.round(readiness.waitedMs / 1000)}s of waiting, from ${registry}`,
     )
 
@@ -230,7 +232,11 @@ try {
     const declared = await $`npm view ${product.name}@${version} optionalDependencies --json --registry ${registry}`
       .nothrow()
       .quiet(true)
-    let pulls: Array<[string, string]>
+    // `notServed` is typed `never`, so TypeScript accepts `pulls` as definitely assigned past the
+    // try/catch — but that rests on the catch always exiting. Initialize here so the invariant is
+    // structural: if `notServed` ever stops exiting, the loop below reads an empty list and the
+    // existing `pulls.length === 0` guard refuses, instead of reading an unassigned binding.
+    let pulls: Array<[string, string]> = []
     try {
       const parsed: unknown = JSON.parse(declared.stdout.toString() || "null")
       if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("not an object")

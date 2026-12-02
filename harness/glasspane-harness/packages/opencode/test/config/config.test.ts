@@ -398,6 +398,44 @@ it.effect("does not create global config when OPENCODE_CONFIG_DIR is set", () =>
   }),
 )
 
+it.effect("the product's managed config file beats the legacy name in the MANAGED dir", () =>
+  Effect.gen(function* () {
+    // The MANAGED config dir (managedConfigDir(), the org-controlled/MDM source) routes through
+    // its own merge loop — the third copy of the product-first/legacy-last list. It had the same
+    // inversion as the global dir: a leftover `opencode.json(c)` silently beat
+    // `glasspane-harness.json(c)`, in the highest-trust place a wrong winner is most
+    // consequential. Product must win here too. The conflicting files live ONLY in the managed
+    // dir; the instance dir is a separate, config-less tmpdir, so no other merge branch can
+    // decide this for us (the failure mode the two tests above each had to be written around).
+    const managedDir = yield* tmpdirScoped()
+    const instanceDir = yield* tmpdirScoped()
+    yield* writeConfigEffect(managedDir, schemaConfig({ username: "from-legacy" }), "opencode.json")
+    yield* writeConfigEffect(managedDir, schemaConfig({ username: "from-product" }), "glasspane-harness.json")
+    yield* withProcessEnv("OPENCODE_TEST_MANAGED_CONFIG_DIR", managedDir, withProcessEnv("OPENCODE_CONFIG_DIR", undefined, Effect.gen(function* () {
+      const info = yield* Config.use
+        .get()
+        .pipe(provideInstanceEffect(instanceDir))
+        .pipe(Effect.provide(testInstanceStoreLayer), Effect.provide(LayerNode.compile(CrossSpawnSpawner.node)))
+      expect(info.username).toBe("from-product")
+    })))
+  }),
+)
+
+it.effect("a legacy-only managed dir is still read (compat must not be dropped to win)", () =>
+  Effect.gen(function* () {
+    const managedDir = yield* tmpdirScoped()
+    const instanceDir = yield* tmpdirScoped()
+    yield* writeConfigEffect(managedDir, schemaConfig({ username: "from-legacy" }), "opencode.json")
+    yield* withProcessEnv("OPENCODE_TEST_MANAGED_CONFIG_DIR", managedDir, withProcessEnv("OPENCODE_CONFIG_DIR", undefined, Effect.gen(function* () {
+      const info = yield* Config.use
+        .get()
+        .pipe(provideInstanceEffect(instanceDir))
+        .pipe(Effect.provide(testInstanceStoreLayer), Effect.provide(LayerNode.compile(CrossSpawnSpawner.node)))
+      expect(info.username).toBe("from-legacy")
+    })))
+  }),
+)
+
 it.instance(
   "loads JSON config file",
   Effect.gen(function* () {

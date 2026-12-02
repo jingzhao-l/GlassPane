@@ -195,8 +195,15 @@ export function servedProbe(input: ServedProbeInput): () => Promise<string | und
 export type NpmViewAnswer = { state: "answered" | "absent" | "unaskable"; value: string }
 
 export function npmAnswer(exitCode: number, stdout: string, stderr: string): NpmViewAnswer {
-  if (exitCode === 0) return { state: "answered", value: stdout.trim() }
+  const value = stdout.trim()
+  // An exit 0 carrying no field is not an answer about the artifact — npm exits 0 without printing
+  // the field when the read came back empty (a truncated/lagging replica). Reporting it as
+  // `answered` with `value: ""` handed callers an empty string that only a *downstream* `.trim()
+  // !== ""` guard filtered back out; the classifier itself stated the wrong fact. `unaskable` is
+  // the honest verdict: we could not establish the field's value.
+  if (exitCode === 0 && value !== "") return { state: "answered", value }
   if (/code E404|404 Not Found/.test(stderr)) return { state: "absent", value: "the registry answers 404 for this version" }
+  if (exitCode === 0) return { state: "unaskable", value: "npm exited 0 but printed no value for this field" }
   const lines = stderr.split("\n").filter((line) => line.trim() !== "")
   return { state: "unaskable", value: lines.length > 0 ? lines.slice(-2).join(" / ") : `npm exited ${exitCode} without a message` }
 }

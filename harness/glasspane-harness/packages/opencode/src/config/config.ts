@@ -538,7 +538,15 @@ const layer = Layer.effect(
 
         const managedDir = ConfigManaged.managedConfigDir()
         if (existsSync(managedDir)) {
-          for (const file of ["glasspane-harness.json", "glasspane-harness.jsonc", "opencode.json", "opencode.jsonc"]) {
+          // [gp] Merge order is precedence order (the later file wins — the same rule every
+          // other block in this file obeys). Product-named files must load LAST so a stale
+          // upstream-named `opencode.json(c)` in the managed dir cannot override them; the
+          // managed dir is the highest-trust, org-controlled source, so a wrong winner here is
+          // the most consequential place to have one. This used to load product first, legacy
+          // last, which let `opencode.json` beat `glasspane-harness.json` — the opposite of
+          // what product.json's `compatReadDirs` claims and of the global/project-dir fixes.
+          // Legacy names are read for compatibility, not to win.
+          for (const file of ["opencode.json", "opencode.jsonc", "glasspane-harness.json", "glasspane-harness.jsonc"]) {
             const source = path.join(managedDir, file)
             yield* merge(source, yield* loadFile(source), "global")
           }

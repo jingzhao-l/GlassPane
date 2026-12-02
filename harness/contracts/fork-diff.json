@@ -2,7 +2,7 @@
   "baseTag": "v1.18.32",
   "forkPath": "harness/glasspane-harness",
   "referenceClone": ".external/opencode",
-  "observedAt": "2026-11-30",
+  "observedAt": "2026-12-01",
   "counts": {
     "identical": 4625,
     "edited": 299,
@@ -4233,7 +4233,7 @@
     },
     {
       "file": "SYNCLOG.md",
-      "forkHash": "b76345589d1efad542d747701c24f9ceb0b59d4d"
+      "forkHash": "b22ad0d7a9456a8e9ec49c12f7279ca5854f9c5c"
     }
   ]
 }

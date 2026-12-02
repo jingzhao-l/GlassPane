@@ -213,9 +213,13 @@ describe("the release lane says what it observed", () => {
   })
 
   test("a registry answering with a different version is a failure, not a pass", () => {
-    // The equality is the check's predicate, so a lane can never print `ok` while the registry
-    // serves some other release — the shape of wrong this file has been amended for twice.
-    expect(script).toContain("readiness.seen === version")
+    // `waitForRegistryVersion` only returns `ok` when the served version IS the one asked for, so
+    // the refuse branch above this check already carries the equality — re-asserting it in the
+    // green path would be a comparison that can never be false and so proves nothing. The
+    // predicate here asserts the DISTINCT fact the green line owns: at least one look happened.
+    expect(script).toContain("readiness.attempts >= 1")
+    // And the equality still lives in the refuse branch, where it decides pass-vs-refuse.
+    expect(script).toContain("if (!readiness.ok)")
   })
 })
 
@@ -366,6 +370,17 @@ describe("npmAnswer distinguishes 'absent' from 'could not ask'", () => {
 
   test("exit 0 is an answer", () => {
     expect(npmAnswer(0, "0.12.4\n", "")).toEqual({ state: "answered", value: "0.12.4" })
+  })
+
+  test("exit 0 with NO value is not an answer about the artifact", () => {
+    // npm can exit 0 while printing nothing for the field (a truncated/lagging replica read).
+    // Reporting that as `answered` with value "" handed callers an empty string that only a
+    // downstream `.trim() !== ""` guard filtered back out; the classifier now says `unaskable`.
+    expect(npmAnswer(0, "", "")).toEqual({ state: "unaskable", value: "npm exited 0 but printed no value for this field" })
+    expect(npmAnswer(0, "   \n  ", "")).toEqual({ state: "unaskable", value: "npm exited 0 but printed no value for this field" })
+    // And the empty answer must never be reported as a real value or as absence.
+    expect(npmAnswer(0, "", "").state).not.toBe("answered")
+    expect(npmAnswer(0, "", "").state).not.toBe("absent")
   })
 
   test("the registry's own 404 is absence — the only non-zero that may license a publish", () => {
