@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs"
 import net from "node:net"
-import { tmpdir } from "node:os"
+import os, { tmpdir } from "node:os"
 import path from "node:path"
 import { Agent } from "@/agent/agent"
 import * as Truncate from "@/tool/truncate"
@@ -407,6 +407,49 @@ describe("which socket this process may believe", () => {
       expect(byDir.message).toContain(dir)
     } finally {
       rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("the state-root refusal names the home this process actually used, not a placeholder", () => {
+    // A refusal whose message contradicts the state it refused would send an agent down a
+    // remedy that does not match reality. Measured against the old wording: with HOME unset
+    // the message said `HOME=''`, yet the home came from `os.homedir()` (absolute) and the
+    // guard only fires when the home is a RELATIVE directory — so the reader saw "not
+    // absolute" about a home that was never empty. Both shapes below are the reachable ones.
+    const relativeHome = "engine-state/relative"
+    const refusal = Daemon.resolveSocket({ HOME: relativeHome })
+    expect(refusal.ok, `a relative HOME was accepted: ${JSON.stringify(refusal)}`).toBe(false)
+    if (refusal.ok) return
+    expect(refusal.error.code).toBe("GP_E_STATE_ROOT")
+    expect(refusal.error.message).toContain(relativeHome)
+    expect(refusal.error.message).toContain("relative directory")
+    // Not the empty placeholder: the message names the relative value that was set.
+    expect(refusal.error.message).not.toContain("HOME=''")
+    // The remedy must not tell the user to re-echo the same relative value that put them here.
+    expect(refusal.error.remedy).not.toContain("echo $HOME")
+    expect(refusal.error.remedy).toContain(relativeHome)
+  })
+
+  test("an unset HOME is named as unset, not shown as an empty string", () => {
+    // `os.homedir()` answers with an absolute path on every host this product ships on, so
+    // the unset-HOME branch of the refusal is only reachable on a broken runtime — but the
+    // wording still has to be right when it is reached, because it is what an operator reads.
+    // Drive it by faking the fallback rather than mutating the real environment.
+    const originalHome = process.env.HOME
+    delete process.env.HOME
+    const originalHomedir = os.homedir
+    os.homedir = () => "broken/relative/home"
+    try {
+      const refusal = Daemon.resolveSocket()
+      expect(refusal.ok, `a relative os.homedir() was accepted: ${JSON.stringify(refusal)}`).toBe(false)
+      if (refusal.ok) return
+      expect(refusal.error.code).toBe("GP_E_STATE_ROOT")
+      expect(refusal.error.message).toContain("HOME is not set")
+      expect(refusal.error.message).toContain("broken/relative/home")
+      expect(refusal.error.message).not.toContain("HOME=''")
+    } finally {
+      os.homedir = originalHomedir
+      if (originalHome !== undefined) process.env.HOME = originalHome
     }
   })
 

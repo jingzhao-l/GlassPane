@@ -2803,7 +2803,6 @@ export type GlassPaneRowLook = {
   spinner: boolean
   /** Named by role, not by `theme.*`: the theme only exists inside a mounted component. */
   color: "error" | "warning" | "muted" | "text"
-  label: string
   /**
    * The string the row actually renders. It is a decision the component used to make by
    * construction: `InlineToolRow` matches `spinner` FIRST and renders `children` inside it, so
@@ -2862,7 +2861,6 @@ export function glasspaneRowLook(row: GlassPaneRow, toolName: string, permission
           : settled
             ? "muted"
             : "text",
-    label: failed || denied ? row.line : `${toolName} ${row.line}`,
     text: row.state === "pending" ? row.pending : failed || denied ? row.line : `${toolName} ${row.line}`,
   }
 }

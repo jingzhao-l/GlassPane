@@ -8,7 +8,54 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); the product 
 semantic versioning starting at `0.1.0` (pre-1.0: the surface may still move, the evidence
 contract does not).
 
-<!-- [Unreleased] 保留注释行，本轮归入 [0.15.16] -->
+<!-- [Unreleased] 保留注释行，本轮归入 [0.15.17] -->
+
+## [0.15.17] — 2026-12-03
+
+> **取 patch**：纯修复轮——两条 P2 缺陷（错误文案与实测状态不符、死字段 + 恒真测试），无 CLI/产品形状变动。
+> 由本轮 `review-bugbot`（同类审查代理）+ `review-security` 两路审查发现，配固定点测试 + 反向验证。
+
+**修掉的是什么（发现 2 条 P2 / 修复 2 / 未修 0）：**
+
+- `packages/opencode/src/tool/glasspane/daemon.ts` `GP_E_STATE_ROOT` 错误文案：
+  原先用 `env.HOME ?? ""` 拼消息，而取值用 `env.HOME || os.homedir()`——两者语义不同。
+  HOME 未设置时取值回落到 `os.homedir()`（绝对路径），guard 不可达；真正落到这条拒绝的
+  只有 HOME 为**相对目录**一种，此时 remedy 让用户 `echo $HOME` 会返回同一个相对路径，
+  是一条**循环指引**（照它修不好）。改为区分两种可达形状并分别命名：HOME 设置了相对目录
+  → 消息写 `HOME='<值>' (a relative directory)`、remedy 给 `getent passwd`/`(unset HOME; cd /; echo ~)`
+  这两条能真正拿到绝对家目录的命令；HOME 未设置且 `os.homedir()` 也相对（坏运行时）→
+  消息写 `HOME is not set … os.homedir() returned '<值>' (also relative)`。拒绝逻辑不变
+  （仍是拒绝），只是措辞与实测状态一致——agent 不再被一条对不上现状的 remedy 带偏。
+- `packages/tui/src/routes/session/index.tsx` `GlassPaneRowLook.label`：
+  该字段是**死字段**——组件只渲染 `.text`，全树无 `.label` 的真实读者，唯一读者是测试里
+  `expect(done.text).toBe(done.label)`，而两者恒同值，是一条**恒真自证**断言（证不了任何事）。
+  删掉死字段，把两处断言改为断**非平凡值**：settled 行断 `text === "gp_observe observe"`、
+  denial 行断 `text === "gp_act"`。
+
+**怎么证的（发现即测 + 反向控制）：**
+
+- 固定点测试：`GP_E_STATE_ROOT` 两枚（相对 HOME 命名相对值且 remedy 不含 `echo $HOME`；
+  unset HOME 命名"not set"且非 `HOME=''`）、TUI settled/denial 两处断字面非平凡值。
+- 反向验证（破坏被修的点，具名用例变红，证明因果）：把 `homeSource` 改回占位符 `HOME=''`
+  → `the state-root refusal names the home` 变红；把 settled `text` 的 toolName 前缀去掉
+  → TUI 行模型用例变红。恢复后两处均绿。
+- `glasspane-surface.test.ts` **85 pass / 0 fail**（含新增 2 枚）、
+  `inline-tool-wrap-snapshot.test.tsx` **37 pass / 0 fail**；typecheck 四包 rc=0。
+- 两路审查复核：review-bugbot 读定制面 + 尺子层（本机该子代理类型不存在，改用同类审查代理
+  按同一标准通读现存代码），**无 P0/P1**；review-security 读发布/供应链面 **无 P0/P1、无
+  供应链缺口**——两条 P2（npm 通道只做 `dist.integrity` 不做产品签名、`dist.integrity` 与
+  tarball 同信道）均为作者已自陈、有 pinned registry TLS 缓解的既有残留，判维持现状（成功
+  信息明说未验产品签名，不制造信心）。
+
+**另（记账校正，非本版缺陷）：** 上一轮 0.15.16 的 `brand-surface --record` 在 CHANGELOG
+条目提交前跑，血缘金样记 9708 而提交树真值 9709（条目正文里 `opencode.json(c)` 一个 token），
+把那条 brand 红遗留到本轮（开工即红）。本轮已在干净树上追平到 9709 并带 note——纯记账漂移，
+token 在归因散文里，不进任何用户可见字符串/产品文件/shipped source（0 hit，8/8 positive
+controls 仍 fire）。
+
+**闸读数：** `fork-diff` 四桶计数不变（`299 edited / 143 added / 1708 deleted`，同批
+`--record` 追平）；`tool-surface` 面 B +12 LOC（本轮两条修复的注释与逻辑新增，同批
+`--record`）；`brand-surface` 血缘 9709 绿；其余尺子见 SYNCLOG。
 
 ## [0.15.16] — 2026-12-02
 

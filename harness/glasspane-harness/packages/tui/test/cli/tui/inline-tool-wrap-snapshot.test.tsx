@@ -491,9 +491,12 @@ describe("TUI inline tool wrapping", () => {
     expect(wording("gp_probe_status", "probe_status")).toBe("Probing GlassPane engine…")
     expect(wording("gp_last_evidence", "last_evidence")).toBe("Fetching evidence pack…")
     expect(wording("gp_unmapped", "unmapped")).toBe("Running gp_unmapped…")
-    // Settled rows still carry the tool+method label; only the in-flight copy changes.
+    // Settled rows still carry the tool+method label; only the in-flight copy changes. Asserted
+    // against the literal shape, not against `look().text` — an equality between two fields that
+    // always hold the same string proves nothing (the field that used to be compared, `.label`,
+    // was dead: the component only renders `.text`).
     const done = glasspaneRowLook(glasspaneRow({ tool: "gp_observe", status: "completed", metadata: { ok: true, method: "observe" } }), "gp_observe")
-    expect(done.text).toBe(done.label)
+    expect(done.text).toBe("gp_observe observe")
     expect(done.spinner).toBe(false)
   })
 
@@ -645,7 +648,10 @@ describe("TUI inline tool wrapping", () => {
     expect(denied.spinner).toBe(false)
     expect(denied.icon).toBe("⊘")
     expect(denied.color).toBe("warning")
-    expect(denied.label).toBe("gp_act")
+    // `.text` is what the row actually renders; a denial shows the method line (`row.line`),
+    // not the in-flight copy. (It used to assert a now-removed `.label` field that held the
+    // same string as `.text` — an equality between two always-equal fields, not a check.)
+    expect(denied.text).toBe("gp_act")
 
     const four = [
       look({ tool: "gp_act", status: "running", metadata: {} }),

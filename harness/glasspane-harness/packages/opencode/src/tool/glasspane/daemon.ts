@@ -161,12 +161,24 @@ export function resolveSocket(env: NodeJS.ProcessEnv = process.env): SocketLocat
   const home = env.HOME || os.homedir()
   const root = path.join(home, ".glasspane")
   if (!path.isAbsolute(root)) {
+    // The refusal has to name the value this process actually used, not a placeholder.
+    // With `env.HOME ?? ""` the message said `HOME=''` whenever HOME was unset — but in
+    // that case `os.homedir()` supplied the home and the guard is unreachable unless the
+    // fallback itself is relative (a broken runtime). The reachable case is HOME set to a
+    // relative directory; the remedy must not tell the user to re-echo the same relative
+    // value they already have (`echo $HOME` returns what put them here).
+    const homeSource = env.HOME !== undefined
+      ? `HOME='${env.HOME}' (a relative directory)`
+      : `HOME is not set in this environment and os.homedir() returned '${os.homedir()}' (also relative)`
+    const homeRemedy = env.HOME !== undefined
+      ? `set HOME to an absolute directory (the current value '${env.HOME}' is relative — use \`getent passwd $(id -u) | cut -d: -f6\` or \`(unset HOME; cd /; echo ~)\`), or`
+      : `set HOME to the absolute home directory of the account running glasspaned, or`
     return {
       ok: false,
       error: {
         code: "GP_E_STATE_ROOT",
-        message: `the default engine state root is '${root}', which is not absolute (HOME='${env.HOME ?? ""}'), so this process cannot say which engine it would talk to`,
-        remedy: `set HOME to the absolute directory \`echo $HOME\` reports, or point GLASSPANE_SOCKET at the absolute path glasspaned bound (confirm it with \`launchctl print gui/\$(id -u)/com.glasspane.daemon\`, e.g. ${path.join(os.homedir(), ".glasspane", "engine.sock")}) — a relative state root makes this harness answer "which engine" from its own working directory and stops the guard that refuses ledger paths inside the engine's tree`,
+        message: `the default engine state root is '${root}', which is not absolute (${homeSource}), so this process cannot say which engine it would talk to`,
+        remedy: `${homeRemedy} point GLASSPANE_SOCKET at the absolute path glasspaned bound (confirm it with \`launchctl print gui/\$(id -u)/com.glasspane.daemon\`, e.g. ${path.join(os.homedir(), ".glasspane", "engine.sock")}) — a relative state root makes this harness answer "which engine" from its own working directory and stops the guard that refuses ledger paths inside the engine's tree`,
       },
     }
   }
