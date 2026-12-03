@@ -3,6 +3,34 @@
 一次同步一条，倒序。每条必须给出：**改动面数字**（`fork-diff` 输出）、**跑了哪些闸、结果如何**、**没跑的部分照实写没跑**。
 
 
+## 2026-12-03 · patch 0.15.18 —— 烧号 0.15.17 换新号重发（同批内容，无新代码）
+
+### 〇、改动面数字
+
+`fork-diff vs v1.18.32: 4625/6775 byte-identical, 299 edited, 143 added, 1708 deleted`——四桶计数与 0.15.16/0.15.17 完全一致（版本号换三次不等于分叉面变过，`--record` 只动 `observedAt`）。**本轮无新代码改动**：0.15.18 承载 0.15.17 的全部内容（两条 P2 修复 + 记账校正）。
+
+### 一、为什么烧掉 0.15.17 换 0.15.18（本轮替用户做的核心决定）
+
+0.15.17 的 npm 发布在 `publish-platform` 的 runner 排队上被取消：
+
+| job | 结果 | 说明 |
+| --- | --- | --- |
+| `npm darwin-x64` | **success** | 发布成功，provenance 已签、transparency log `4225232020`，registry live |
+| `npm darwin-arm64` | **cancelled** | 排队约 15 分钟未起 runner，run 被 GitHub 取消（job 从未跑，无日志 BlobNotFound） |
+| `publish-wrapper` | **skipped** | 连带 skip |
+
+结果是 registry 上 **0.15.17 半发布**：`x64` 在、`arm64` 与 `wrapper` 不在。重 dispatch 同一 tag 被 `publish-gate` **正确拒绝**——它的守卫（`present`/`absent` 判据）是"同一版本号的三个 npm 包必须来自同一个 run"，半发布的版本号不许再补发（否则 wrapper 会命名一个没有任何单个 run 整体构建过的集合）。gate 的 remedy 就是这条诚实出路：**取新号**。故 0.15.18 承载 0.15.17 的全部内容，三包由同一次 run 整体发布。**不改 gate**（它是这一格的正确守卫）。回滚：0.15.17 的 x64 包留在 registry 但不是 latest（无人可装成完整版本），无需撤回。
+
+### 二、闸读数（0.15.18）
+
+`product-surface` 6642/0 一致 @0.15.18；`brand-surface` 血缘 9710 未增（0.15.18 条目无 opencode token，0.15.17 条目的那条已在上批 note 归因）；`fork-diff` 四桶不变；版本线两处 0.15.17→0.15.18；curl pin 追平 6 处；bun.lock workspace header 同批。其余闸（tool-surface/surface-semantics/hook-liveness/kernel-pin/kernel-conformance/typecheck/固定点）与 0.15.17 同树同读数，无代码改动故不重跑整包构建。
+
+### 三、本轮替用户做的决定
+
+- **烧号 0.15.17 取 0.15.18**（依据：`publish-gate` 半发布守卫，见上；不改 gate）。回滚：`product.json`/`packages/opencode/package.json` version 改回 0.15.18→无意义（0.15.18 已发则更不可回）；真正可回的是**不改 gate 判据**这一条——已按 gate 的 remedy 走取新号，无需回滚。
+- **0.15.17 的 x64 包留在 registry 不撤回**（依据：npm 版本号不可变，撤回需 owner 2FA 且会留下不可解析的版本；它不是 latest、无人能装成完整版本，无害）。
+
+
 ## 2026-12-03 · patch 0.15.17 —— 两路审查修 2 条 P2（错误文案对不上实测状态 + 死字段/恒真测试），取 patch
 
 ### 〇、改动面数字
