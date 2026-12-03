@@ -3,6 +3,58 @@
 一次同步一条，倒序。每条必须给出：**改动面数字**（`fork-diff` 输出）、**跑了哪些闸、结果如何**、**没跑的部分照实写没跑**。
 
 
+## 2026-12-03 · 纯审查轮 —— brand-surface 血缘金样追平（上一轮少记 1），零产品代码改动，不取号
+
+### 〇、改动面数字
+
+`fork-diff vs v1.18.32: 4625/6775 byte-identical, 299 edited, 143 added, 1708 deleted`——四桶计数与 0.15.16 完全一致。本轮零 fork 子树代码改动，唯一内容改动是本 SYNCLOG 这一条台账（属已 edited 的文件内加行），金样同批 `--record` 追平 `observedAt`。
+
+### 一、本轮修的缺陷（发现 1 条 / 修复 1 / 未修 0）
+
+| # | 位置 | 缺陷 | 处置 |
+| --- | --- | --- | --- |
+| 1 | 父仓 `harness/contracts/brand-surface.json`（血缘基线） | 0.15.16 那轮的 `--record` 在 CHANGELOG 条目提交**之前**跑，把血缘记成 9708，而那一轮的提交树（`a9ad0873`）真值是 **9709**——CHANGELOG「managed 目录优先级」那一行正文里出现了 `opencode.json(c)`（指上游遗留配置文件名以说明它已被 `glasspane-harness.json(c)` 取代），是一个 `opencode` token。少记 1 把这条 brand 红从上一轮**遗留到本轮**（开工即红：`lineage occurrences grew 9708 → 9709`） | **已修**：在干净树上 `--record --lineage-note` 追平到 9709，note 写明这是记账校正非新面。机制上正是 brand-surface 的两道锁（脏树拒绝 + 增长需 note）暴露的——上一轮在 CHANGELOG 未提交时记、且 note 只归因了 config.ts/registry-readiness 等源码注释而漏了 CHANGELOG 条目自身那一行 |
+
+**不是缺陷的（写下依据）：**
+
+- 血缘 9709 里那个 `opencode` token 出现在 CHANGELOG 的**归因散文**里（解释上游遗留文件名已被取代），不进任何用户可见字符串、产品文件或 shipped source；product-file/shipped-source 规则 0 hit，8/8 positive controls 仍 fire。属记账漂移，非血缘泄漏。
+- 历史挂账逐条回代码复核：**musl/baseline 无 CI lane** → `product.json` 的 `platformTargets` 已是 macOS-only、`platform.dropped` 记录了 glibc/musl/windows/baseline 的裁决（"没有目标"而非"漏了 lane"），判维持现状；**license-anchor**（11-05 移交）→ `README.md` 标题已是 `## License and attribution`、父仓 `check-doc-links.mjs` 的 `DEFERRED_FINDINGS` 已空，已修；**product.json 发布面范围**（Electron desktop 第二批 / console·enterprise·stats·web 已删）→ 2026-09-25 owner 决策且多版稳定，按"不擅自扩产品面"判维持现状。
+
+### 二、两路审查结论
+
+- **review-security（发布/供应链面）**：**无 P0/P1**。两条 P2 均为作者已自陈、有 pinned registry TLS 缓解的既有残留，判维持现状：① npm 通道只做 `dist.integrity` 校验、不做产品 SHA256+GPG（`install.sh` 亲口披露 "product signature: not checked on this channel"，exit-code 契约明确：npm=0 有 dist.integrity 证据、仅兜底未验证走 exit 3，成功信息明说未验产品签名——是"evidence-bearing"不是"fully verified"，不制造信心）；② `dist.integrity` 探针与 tarball 同源同信道，挡不了同时改写它的 MITM（已用 pinned registry TLS 缓解，属设计内残留）。确认已正确落实：不推他人基础设施（publish.ts 拒绝死端、build.ts 清空 SENTRY_*）、升级路径无第三方脚本执行且无任何跳过证书开关、兜底通道真校验 SHA256SUMS+`.asc` 且默认拒绝、config 目录 legacy 先读 product 后读后者胜、内核 pin 三向比对、第三方 action 全 SHA-pin。
+- **review-bugbot（定制面+尺子层正确性）**：结论见本轮汇报；本机该子代理类型不存在，改用同类审查代理按同一标准通读现存代码。
+
+### 三、跑了哪些闸、结果如何（实际数字）
+
+| 闸 | 读数 |
+| --- | --- |
+| fork-diff | 4625/6775 byte-identical, **299 edited / 143 added / 1708 deleted**（同 0.15.16）；divergence matches recorded surface |
+| tool-surface | 面 A 21.26%/16 files、面 B 23.76%/240 files；**no growth past recorded baseline**（两 surface 超 10% 是基线自身、crossing check 已花，靠 LOC 棘轮守） |
+| surface-semantics | 0 hit / 23 files |
+| brand-surface | 血缘 **9709**（追平后 `--check` 绿：baseline 9709 / 3358 files）；0 hit；8/8 positive controls fire |
+| product-surface | glasspane-harness@0.15.16 一致，0 问题（**无 `--record`**） |
+| hook-liveness | 21 hooks 对齐 `anomalyco/opencode@v1.18.32`；2/2 binding sites 解析且仍具名；no drift |
+| kernel-pin | `iterate-kernel@0.1.20` == lock integrity + 26 契约文件（18 fixtures + 8 schemas）；`--probe` 无更新版 |
+| kernel-conformance | 16 fixtures 全过（哈希只证字节，这条证我们依赖的答案仍是那些答案） |
+| 固定点用例 | opencode 四文件 **214 pass / 0 fail**；tui 快照 **37 pass / 0 fail** |
+| typecheck | opencode / tui / sdk-js / plugin 四包全 rc=0 |
+| publish 形态 | `glasspane-harness@0.15.16` packs cleanly（`--dry-run`，bins 可执行、optionalDependencies 对 product.json 矩阵） |
+| 主仓公共闸 | `check-workflows --self-test` 48 cases（28 变异必抓 / 20 合法形状必静默）+ 5 workflows clean；`check-doc-links` 32 文档 / 275 内链 / 46 外链，无死链无失效锚点 |
+| 参照检出 | `.external/opencode` describe `v1.18.32` == `upstream.json` pin；fsck 无错；工作树干净 |
+
+### 四、没跑 / 未观测的（照实写）
+
+- **真 TUI 会话观感、真模型轮次、`gp_*` 工具面对在跑 daemon 的端到端**：本轮未观测。判据属"真机/真模型"，本机无人值守且需 glasspaned 在跑；补它的确切命令是 `glasspaned` 起后台后跑一次 `initialize` + `tools/list` 对账（既有 0.15.16 同款走查）。本轮改动不触及 TUI 渲染与 daemon 协议，风险面不变。
+- **整包构建 / 端到端安装验签 / Release 资产**：本轮**不取号**（零 fork 子树代码改动，fork-diff 四桶计数不变，同 11-27 纯审查轮先例），故不发 tag/Release/npm，也无端到端安装可跑。上一轮 0.15.16 的端到端与验签读数见其 SYNCLOG 条目。
+- **上游 13 条时序敏感全量用例**：本机不可靠（历史挂账），未跑；未为使其变绿而改判据或加超时。
+
+### 五、本轮替用户做的决定
+
+- **不取号**（依据：零 fork 子树代码改动 + fork-diff 四桶计数不变 + 唯一代码外改动是父仓尺子金样，同 11-27 纯审查轮先例）。回滚命令：无（未发 tag/Release/npm，无需回滚）。
+- **brand-surface 血缘追平到 9709**（依据：干净 worktree of `a9ad0873` 实测真值即 9709，上一轮少记 1）。回滚命令：`git checkout a9ad0873 -- harness/contracts/brand-surface.json`（会重新引入那条 brand 红，不建议）。
+
+
 ## 2026-12-02 · patch 0.15.16 —— 收口树上遗留批次（managed 目录优先级反序 + 发布闸两处诚实性），取 patch
 
 ### 〇、改动面数字

@@ -1,5 +1,5 @@
 {
-  "observedAt": "2026-12-02",
+  "observedAt": "2026-12-03",
   "source": "私有化批次 A/B 之后的产品面（产品身份 = glasspane-harness）",
   "rules": [
     {
@@ -80,10 +80,10 @@
     "packages/core/src/plugin/skill/customize-harness.md"
   ],
   "lineage": {
-    "occurrences": 9708,
+    "occurrences": 9709,
     "filesScanned": 3358
   },
   "shippedFiles": 1323,
   "shippedSrc": 5,
-  "lineageNote": "2026-12-02: +9 lineage lines are attribution prose, not new product surface — the managed-config-dir precedence fix (config.ts comment 'upstream-named opencode.json(c)'), npmAnswer honesty comments (registry-readiness.ts), verify-published observation comments, and their two fixed-point test files (config.test.ts, registry-readiness.test.ts) all explain the upstream/legacy-vs-product naming rule; plus the fork-diff.json SYNCLOG-hash/observedAt bookkeeping. No bloodline name appears in any user-facing string; the 8/8 positive controls still fire."
+  "lineageNote": "2026-12-03: +1 lineage occurrence is a bookkeeping correction, not new surface — 0.15.16's own CHANGELOG entry (line 'opencode.json(c)' in the managed-dir precedence row) added one 'opencode' token in attribution prose, but that release's --record ran before the CHANGELOG was committed, so the golden stamped 9708 while the commit tree holds 9709 (measured on a clean worktree of a9ad0873: lineage 9709 across 3358 files, identical to this run). The token is the upstream legacy config filename named to explain it has been superseded by glasspane-harness.json(c); it appears in no user-facing string, product file or shipped source. No bloodline leak; the 8/8 positive controls still fire."
 }
