@@ -2199,7 +2199,7 @@
     {
       "file": "bun.lock",
       "upstreamHash": "7b1f4b0e90c6b7c4269e9c2ff13b893ed2200f5c",
-      "forkHash": "88c958488abc21182317d0da484efb994967021d"
+      "forkHash": "e745f22a2e8921c74f227cab9fa2e63c1be1584f"
     },
     {
       "file": "bunfig.toml",
@@ -2814,7 +2814,7 @@
     {
       "file": "packages/opencode/package.json",
       "upstreamHash": "3a44b8729b9f8eec7fbeffcd12fac65701327f5e",
-      "forkHash": "f8f0204462b882d196fe4355c376915ef6ac1227"
+      "forkHash": "95673d6b201463a69b83a4b1c7a89eae81f1e361"
     },
     {
       "file": "packages/opencode/script/build.ts",
@@ -3394,7 +3394,7 @@
     {
       "file": "packages/tui/src/routes/session/index.tsx",
       "upstreamHash": "2b54f21671b3889e6752175b1c2b0f36d189d3b9",
-      "forkHash": "29aff81073a423d07c67ef982770183540f74d66"
+      "forkHash": "2f106a675542ddcdd1c6bf9839af851966211b39"
     },
     {
       "file": "packages/tui/src/theme/assets/aura.json",
@@ -3579,7 +3579,7 @@
     {
       "file": "packages/tui/test/cli/tui/inline-tool-wrap-snapshot.test.tsx",
       "upstreamHash": "6da90633ca421fa085fa1c69ffbd5c0c8a3dc0fa",
-      "forkHash": "6cc570c898731c40d73254b2fc6ed95e21c9670d"
+      "forkHash": "599fe51146d614ba41b6226ed001bc9898913763"
     },
     {
       "file": "packages/tui/test/fixture/fixture.ts",
@@ -3609,7 +3609,7 @@
     {
       "file": "README.md",
       "upstreamHash": "b5a4c8ddd9794e8c20bd287603bfa0c336522796",
-      "forkHash": "8ba4e2f8799419794be8da1c112774221049dc56"
+      "forkHash": "ee120888b9e1427a924947e73776581100b9c6e0"
     },
     {
       "file": "script/beta.ts",
@@ -3841,7 +3841,7 @@
     },
     {
       "file": "CHANGELOG.md",
-      "forkHash": "9193b2f41cef5dae8cbb89a41997b235e718ee2f"
+      "forkHash": "f419da03b1cf68cb14bb8975e8a23fa9dd85d2ed"
     },
     {
       "file": "contracts/dependency-floors.json",
@@ -3877,7 +3877,7 @@
     },
     {
       "file": "docs/install.md",
-      "forkHash": "abd3e09744552a9b406db0d85e2bc4f8c818085c"
+      "forkHash": "ef6a5e4b1b96147ed44a641c5f02f9805f7f69c7"
     },
     {
       "file": "docs/kernel-integration.md",
@@ -3973,7 +3973,7 @@
     },
     {
       "file": "packages/opencode/src/tool/glasspane/daemon.ts",
-      "forkHash": "f27d7205f0ea0675d915e2da3352444c63b89f76"
+      "forkHash": "235ebe41fcb374002a2be03c525af793b371c018"
     },
     {
       "file": "packages/opencode/src/tool/glasspane/index.ts",
@@ -4165,7 +4165,7 @@
     },
     {
       "file": "packages/opencode/test/tool/glasspane-surface.test.ts",
-      "forkHash": "77910001851fc78dcfae56f932afaa4696307384"
+      "forkHash": "6edd026cedf51bb1a2b64cdfe443f5a66fb46da1"
     },
     {
       "file": "packages/opencode/test/tool/glasspane-websearch-boundary.test.ts",
@@ -4189,11 +4189,11 @@
     },
     {
       "file": "product.json",
-      "forkHash": "0c308c6b4df728d147c6b58b9eaf2977faf4d048"
+      "forkHash": "f615ca89c7b8d7f751dab52e2ed1b3aa2793f117"
     },
     {
       "file": "README.zh-CN.md",
-      "forkHash": "ad12491a99332c0aba5e32766ace2e73e1078cd4"
+      "forkHash": "13da6f209514fb3c36fcfd8cce7c28588e44641c"
     },
     {
       "file": "script/assert-ci-green.mjs",
@@ -4229,11 +4229,11 @@
     },
     {
       "file": "scripts/install.sh",
-      "forkHash": "cf32d510b8894af829352a6650fff4e2ed17322f"
+      "forkHash": "843b068a0e3efba68e553223f0c4869dbc2ed913"
     },
     {
       "file": "SYNCLOG.md",
-      "forkHash": "effacd1e5f61b9bc1afd1ec25562439dc17ba82e"
+      "forkHash": "1179f616cad0a081124e30aa9402097ebadf4295"
     }
   ]
 }

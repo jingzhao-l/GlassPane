@@ -32,7 +32,7 @@
 | fork-diff | 4625/6775 byte-identical, **299 edited / 143 added / 1708 deleted**（同 0.15.16）；同批 `--record` |
 | tool-surface | 面 A 21.25%/16 files、面 B 23.77%/240 files；面 B **+12 LOC**（本轮有意增长，同批 `--record`）；crossing check 已花，靠 LOC 棘轮守 |
 | surface-semantics | 0 hit / 23 files |
-| brand-surface | 血缘 **9709** 绿（追平后 baseline==now）；0 hit；8/8 positive controls |
+| brand-surface | 血缘 **9710** 绿（baseline==now；+1 为本版 CHANGELOG 如实命名 `opencode.json(c)` 被取代，归因散文、0 hit）；8/8 positive controls |
 | product-surface | 0.15.17 四处一致（manifest/build/publish/installers/pipelines），0 问题（**无 `--record`**） |
 | hook-liveness | 21 hooks 对齐 `v1.18.32`；2/2 binding sites；no drift |
 | kernel-pin | `iterate-kernel@0.1.20` == lock integrity + 26 契约文件；`--probe` 无更新版 |

@@ -80,10 +80,10 @@
     "packages/core/src/plugin/skill/customize-harness.md"
   ],
   "lineage": {
-    "occurrences": 9709,
+    "occurrences": 9710,
     "filesScanned": 3358
   },
   "shippedFiles": 1323,
   "shippedSrc": 5,
-  "lineageNote": "2026-12-03: +1 lineage occurrence is a bookkeeping correction, not new surface — 0.15.16's own CHANGELOG entry (line 'opencode.json(c)' in the managed-dir precedence row) added one 'opencode' token in attribution prose, but that release's --record ran before the CHANGELOG was committed, so the golden stamped 9708 while the commit tree holds 9709 (measured on a clean worktree of a9ad0873: lineage 9709 across 3358 files, identical to this run). The token is the upstream legacy config filename named to explain it has been superseded by glasspane-harness.json(c); it appears in no user-facing string, product file or shipped source. No bloodline leak; the 8/8 positive controls still fire."
+  "lineageNote": "2026-12-03: +1 lineage occurrence is the 0.15.17 CHANGELOG entry naming the upstream legacy config filename 'opencode.json(c)' to record that the GP_E_STATE_ROOT wording fix explains the legacy-vs-product precedence (the same attribution shape as the 0.15.16 entry). The token lives in attribution prose in a lineage-exempt-direction doc; it appears in no user-facing string, product file or shipped source — 0 hits, 8/8 positive controls fire. Recorded on a clean tree at the release commit."
 }
