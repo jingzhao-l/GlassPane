@@ -8,7 +8,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); the product 
 semantic versioning starting at `0.1.0` (pre-1.0: the surface may still move, the evidence
 contract does not).
 
-<!-- [Unreleased] 保留注释行，本轮归入 [0.15.17] -->
+<!-- [Unreleased] 保留注释行，本轮归入 [0.15.18] -->
+
+## [0.15.18] — 2026-12-03
+
+> **取 patch**：与 [0.15.17] 同一批内容（两条 P2 修复 + 记账校正），换号重发。无新代码改动。
+>
+> **为什么烧掉 0.15.17 换 0.15.18**：0.15.17 的 npm 发布在 `publish-platform` 的 runner 排队上
+> 被取消——`npm darwin-x64` 发布成功（provenance 已签、transparency log `4225232020`），但
+> `npm darwin-arm64` 排队约 15 分钟未起 runner，run 被 GitHub 取消，连带 `publish-wrapper` 被 skip。
+> 结果是 registry 上 **0.15.17 半发布**：`x64` 在、`arm64` 与 `wrapper` 不在。重 dispatch 同一 tag 被
+> `publish-gate` 正确拒绝——它的守卫是"同一版本号的三个 npm 包必须来自同一个 run"，半发布的版本号
+> 不许再补发（否则 wrapper 会命名一个没有任何单个 run 整体构建过的集合）。gate 的 remedy 就是这条
+> 诚实出路：**取新号**。故 0.15.18 承载 0.15.17 的全部内容，三包由同一次 run 整体发布。
+> 依据：`release.yml` `publish-gate` 的 `present`/`absent` 判据（同版本号不许有部分腿）；不改 gate。
+> 回滚：0.15.17 的 x64 包留在 registry 但不是 latest（无人可装成完整版本），无需撤回。
+
+**内容（同 [0.15.17]）：**
+
+- `packages/opencode/src/tool/glasspane/daemon.ts` `GP_E_STATE_ROOT` 错误文案：区分 HOME 为相对目录
+  与 HOME 未设置两种可达形状分别命名，remedy 改为可执行的 `getent passwd`/`(unset HOME; cd /; echo ~)`。
+- `packages/tui/src/routes/session/index.tsx` `GlassPaneRowLook.label`：删除死字段，两处断言改断非平凡值。
 
 ## [0.15.17] — 2026-12-03
 
