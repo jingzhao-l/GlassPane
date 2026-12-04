@@ -146,7 +146,21 @@ jobs:
           curl -fsSL -o "$DIR/oc.tgz" "https://codeload.github.com/anomalyco/opencode/tar.gz/refs/tags/$TAG"
           tar xzf "$DIR/oc.tgz" -C "$DIR" --strip-components=1
           rm -f "$DIR/oc.tgz"
-          node -p "'fetched ' + require('$DIR/packages/opencode/package.json').version + ' into ' + '$DIR'"
+          # Informational only: name the tree we fetched and, when it is still in the pinned
+          # monorepo shape, the host package's version. This MUST NOT be a hard `require` of
+          # packages/opencode/package.json — upstream's v2.x major bump removed that path
+          # (only packages/{cli,core,ai,...} remain), so a bare require died with
+          # MODULE_NOT_FOUND and the job went red as "fetch failed", indistinguishable from
+          # "we could not fetch". The verdict about whether upstream still ships the plugin
+          # floor belongs to hook-liveness --probe below, which answers exit 2 ("未观测") when
+          # the pinned hooksFile is gone — the honest red, not a crash in plumbing.
+          echo "fetched anomalyco/opencode@$TAG into $DIR"
+          for v in packages/opencode/package.json packages/cli/package.json package.json; do
+            if [ -f "$DIR/$v" ]; then
+              node -p "require('$DIR/$v').version && console.log('  version from $v: ' + require('$DIR/$v').version)" 2>/dev/null || true
+              break
+            fi
+          done
 
       - name: Pinned base must still match the golden
         if: matrix.purpose == 'pinned' && steps.skip.outputs.skip == 'false'
@@ -203,6 +217,10 @@ jobs:
           # 把 step 判红。这个自测从下面那段真 run 正文里抽代码跑三种退出码，所以改了
           # 判决就会咬，不需要谁记得来手动验。
           sh harness/tools/probe-lane-selftest.sh
+          # 同样的闸面盖住 fetch 步骤：上游 v2.x 删掉 packages/opencode/ 后，原来那行硬 require
+          # 的信息性打印把 job 判成"fetch 崩了"，而真正的判决（探针的"未观测"红）根本没跑到。
+          # 这个自测抽 fetch 步骤真正文、离线喂两棵桩树，回归到硬 require 就咬。
+          sh harness/tools/fetch-lane-selftest.sh
 
   # The shared kernel lives in another repository, pinned by ref. Asking "has it moved,
   # and can we still ask the question?" on the same weekly schedule as the upstream probe
