@@ -3,6 +3,89 @@
 一次同步一条，倒序。每条必须给出：**改动面数字**（`fork-diff` 输出）、**跑了哪些闸、结果如何**、**没跑的部分照实写没跑**。
 
 
+## 2026-12-04 · 纯审查轮（零代码改动、不取号）
+
+### 〇、本轮性质
+
+**零代码改动纯审查轮**（连续第二日；上次同类轮 2026-11-27）。两路审查（bugbot 同类代理 + security 同类代理）**双双零 P0/P1**，故：**不取新版本号、不打新 tag、不触发 binaries/签名、不 publish npm、不打新 Release**（0.15.18 非草稿、六资产齐、registry 三包 0.15.18 三处逐字对——上一轮已收口）。
+
+**本轮产出**：两份审查结论 + 本条台账留痕 + 上一轮发布物复核 + 两远端工作区清理。
+
+### 一、改动面数字
+
+`fork-diff --check`：**4625/6775 byte-identical, 299 edited / 143 added / 1708 deleted**——四桶计数与 0.15.18 完全一致，本轮零代码改动故无漂移、无需 `--record`。
+
+### 二、两路审查结论
+
+#### bugbot 同类审查（fork 定制面 + 尺子层）：**零 P0/P1，零必修缺陷**
+
+- **纪律 1（判定权 100% 留 Swift）**：`daemon.ts` 仅传输层、从不解释判定；`kernel.ts`/`providers.ts` 是转写/注册表查找；`decisionOutcomeFromEvidence`/`decisionSummaryFromEvidence` 被调用而非重实现；TUI `glasspaneSummary` 渲染引擎上报字段而非合成 pass/fail。**无第二份 daemon-owned 状态实现**。
+- **纪律 2（`permission.ask` 死钩子）**：全 fork `src/` **零 `permission.ask` 使用**；权限流全走 `permission.asked` 事件 + `client.permission.reply`（`sync.tsx:188`、`run.ts:781`）。`hook-liveness.mjs` 仍断言 `permission.ask` 在 pin 上被记为死。
+- **断言均非自回显**：surface/daily/websearch-boundary/compaction/decision-log 测试全通过真实输入驱动（活 socket via `withEngine`、`present(...)`、`ToolRegistry.Service`、symlink/tempdir 夹具），断言对独立命名值——**无 `X === X`、无恒真 guard**。
+- **guard 可达性逐项检查全部可达**：`toolPartShouldHide` refusal 分支（`meta.ok===false`）、compaction `status!=="completed"` 跳过、`decisionLog.status!=="logged"` 跳过、`renderDimensionCoverage`/`selectAnchors`/`zeroPlannedCoverage` 不同状态、`readRunPlan` 返回形状与调用方分支匹配、`SELECTOR_FORBIDDEN` 与 remedy 字符集精确匹配、`awaitsPermission` 扫全队列健全。
+- **half-fix 检查（payload-too-large remedy）**：`index.ts:424` 的 observe→"retry narrower" / others→"no maxDepth or role" 分叉在两侧全接线（`glasspane-surface.test.ts:1069-1070` 钉非 observe 分支，`glasspane-daily-20261104.test.ts:71-74` 钉 observe 分支对 `last_evidence` 已消失）。
+
+**Info 项（判存疑不修，留档）**：① `test/tool/glasspane-daily-20261104.test.ts` 日期戳回归文件名——测试真实有效但随时间会显陈旧，建议下次 sync 折入非日期文件；② `webSearchEnabled(providerID, …)` 保留未用 `providerID` 参数——**作者故意**（`registry.ts:63-70` 注释说明上游调用方传它，边界测试钉 first-party ids 不启用任何东西），非缺陷。
+
+#### security 同类审查（发布/供应链面）：**零 P0/P1，零供应链缺口**
+
+**确认已落实**：publish.ts 无第三方基础设施（上游 docker/AUR/homebrew-tap 已删并文档化 `publish.ts:484-491`，registry 从 `product.json` 钉死、不读 ambient `npm_config_registry`）；build.ts 无 git deps/postinstall hooks/fetch 第三方脚本（`--frozen-lockfile` 仅从已审 lock 物化 natives，Sentry 外传开关在 vite build 前清零）；verify-published.ts 真独立（装 published tarball 到 throwaway prefix、断言 provenance attestation/`dist.integrity`/装上 manifest os-cpu-version gates/MCP-SDK patch gate/embedded web 真在供）；release.yml/ci.yml npm publish 仅 `workflow_dispatch` 且需 `publish_npm==true && confirm==true`、tag push 仅构建资产、`contents: read` workflow 默认；**TLS-bypass 全树零命中**（无 `NODE_TLS_REJECT_UNAUTHORIZED=0`/`curl -k`/`bun --insecure`/`GIT_SSL_NO_VERIFY`/`rejectUnauthorized`）；supply chain 19 个 `patchedDependencies` 各带 integrity、CI `--frozen-lockfile`。
+
+**P2/Info 项（作者已自陈 + 补偿控制，判维持现状）**：① npm 通道无产品签名（仅 `dist.integrity`，`install.sh:852-865` 亲口披露、`verify-published.ts` 补偿）；② `GLASSPANE_HARNESS_ALLOW_UNVERIFIED=1` 逃生口（opt-in、exit 3、machine-readable、release lane 缺签名即失败）；③ 首跳 curl|bash 固有不可自锚（remedy 锚 40-hex commit + `published-tags-immutable` 规则）；④ postinstall 验 sha512 无 GPG（挡镜像/存储损坏，不挡同时改写 `npm view` 的 MITM）；⑤ config 优先级后胜升序（project → global legacy → global product → managed → MDM plist，legacy 永不胜）。**均维持现状**。
+
+**可选加固建议（非紧急，本轮不实施）**：在 npm wrapper README 发布 release-asset `.asc` digest 给跨通道锚点；考虑去掉 `--allow-scripts` 重试改指导 postinstall 重跑。
+
+### 三、闸读数（0.15.18 树，无改动）
+
+| 闸 | 读数 | rc |
+| --- | --- | --- |
+| `fork-diff --check` | 4625/6775 identical, **299/143/1708**（四桶不变） | 0 |
+| `tool-surface --check` | 面 A 21.25%/16 files、面 B 23.77%/240 files，无增长（`!` 常驻噪声、crossing 已花掉、仅 LOC 棘轮守） | 0 |
+| `surface-semantics --check` | 0 hit/23 files，positive controls 3/3 fire | 0 |
+| `brand-surface --check` | 血缘 **9710**/3358 files（未增）；0 hit；8/8 positive controls fire | 0 |
+| `product-surface --check` | **6642 一致 / 0 问题** @0.15.18 | 0 |
+| `hook-liveness --check` | 21 hooks no drift；bound 2/2 resolve | 0 |
+| `kernel-pin --check` | iterate-kernel@**0.1.20**、26 pinned contract files、lock integrity 对得上 | 0 |
+| `kernel-pin --probe` | 0.1.20 是 published latest，**无更新** | 0 |
+| `kernel-conformance` | **16 fixtures** 全过、golden 全对 | 0 |
+| opencode 固定点 | **216 pass / 0 fail** / 1524 expect() / 4 files / 7.56s | 0 |
+| tui inline-tool-wrap-snapshot | **37 pass / 0 fail** / 8 snapshots / 259 expect() / 4.60s | 0 |
+| 四包 typecheck（opencode/tui/sdk-js/plugin） | 全 rc=0 | 0 |
+| `publish.ts --dry-run` | packs cleanly @0.15.18（wrapper tgz 0.58MB、Shasum `de9c0a09f30d0b585f0905c70eab25f8f16fa6b8`） | 0 |
+| `check-workflows --self-test` | **48 cases**（28 mutations caught + 20 legal shapes silent） | 0 |
+| `check-workflows` | **5 workflow files** clean | 0 |
+| `check-doc-links` | 32 docs、仓库内 275 链接、外链 46（不请求）、表格 519 张、无死链/无失效锚点/双语成对 | 0 |
+
+**与 12-03 相比**：全部闸读数逐字一致，**无漂移**。本轮零代码改动故无新增长、无新 note 需求。
+
+### 四、上一轮发布物复核（0.15.18）
+
+- `gh release view v0.15.18`：**isDraft=False**、targetCommitish=`3b2e7648`（等于被 tag 的 commit）、**六资产齐**（arm64.zip 46456504B + .asc 833B + x64.zip 48641538B + .asc 833B + SHA256SUMS.txt 204B + .asc 833B）
+- registry 三包 `--prefer-online` 实测：wrapper/**arm64**/**x64** 全部 **0.15.18**
+- `verify-published.ts 0.15.18` **rc=0**：registry 读取、两平台包齐、npm install、`glasspane-harness --version`/`gp-harness --version`=0.15.18、os/cpu 门（os=["darwin"] cpu=["arm64","x64"]）、integrity sha512、provenance attestation（slsa.dev/provenance/v1）、MCP-SDK patch 字节 8/8、embedded web app served
+- curl 兜底通道验签：SHA256SUMS.txt（204B）+ .asc（833B）下载后 **GPG Good signature**（key `0929EA31DF4F7429F63FC53189D88B1D043A1298`）；arm64.zip（46456504B）下载后 **sha256 OK**（`4865202b...aff38c8`）
+
+### 五、本轮替用户做的决定
+
+- **不取新版本号**（依据：两路审查零 P0/P1、无产品面/CLI 形状变动、无纯修复；pre-1.0 语义下 patch 需修复、minor 需形状变动，两者均无）。回滚：无（不取号即无回滚点）。
+- **5 条 P2/Info 维持现状**（依据：作者已自陈 + 补偿控制 + 正确 bounded，见第二节 security 审查逐条）。回滚：如需加固，`install.sh`/`postinstall.mjs`/npm wrapper README 改动属产品面，需走下轮 patch 版本。
+- **2 条 bugbot Info 维持现状**（依据：作者故意 + 已文档化 + 测试真实有效）。回滚：日期戳文件折并非缺陷修复、`webSearchEnabled` 删参数会破坏上游调用方，均无必要。
+
+### 六、环境与前置
+
+- 开工 HEAD `b3586ddd`（=origin/main、=上一轮收口 HEAD、无落后）
+- `git status --porcelain` **空**；磁盘 **176 GB 可用**（82%）；bun **1.3.14**；pin `v1.18.32`==describe
+- CA 束过期重建：拦截链现经 SteamTools 根重签（需补 homebrew 128 公共根补 ISRG Root YR），重建后 preflight 绿
+- 已知遗留分支 `gp-harness-orphan-20261010`/`gp-harness-sc5-fork-20261020` 均不在远端（12-03 已收口）；worktree 仅 1、本地分支仅 `main`
+
+### 七、未观测项（仅物理边界）
+
+- **真 TUI 会话观感**：本机无人值守、需交互式 TUI 驱动；`bun dev` 起 tmux 会话捕获 pane 属交互式、CI 不可复现
+- **真模型轮次**：需真 LLM API 调用（花钱+不可确定性重放）；固定点测试用 mock LLM server 覆盖编排逻辑
+- **`gp_*` 对在跑 daemon 的端到端**：需 `glasspaned` 起来（daemon 权限席位齐）；本机无人值守未起 daemon；verify-published 已覆盖 binary 内嵌 web 供真伪，但未覆盖 daemon socket 协议
+- 补跑命令（下轮有人值守时）：`glasspaned &` + `initialize`+`tools/list` 对账（期望 16 工具 / stderr 0 行）
+
+
 ## 2026-12-03 · patch 0.15.18 —— 烧号 0.15.17 换新号重发（同批内容，无新代码）
 
 ### 〇、改动面数字
