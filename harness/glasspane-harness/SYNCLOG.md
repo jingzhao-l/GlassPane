@@ -3,6 +3,37 @@
 一次同步一条，倒序。每条必须给出：**改动面数字**（`fork-diff` 输出）、**跑了哪些闸、结果如何**、**没跑的部分照实写没跑**。
 
 
+## 2026-12-04 · 附记 —— 主仓 `harness contract` 探测 lane 修一条 fetch 崩溃（跨线修，父仓层）
+
+> **这一条不在 harness 子树内**：改动文件是父仓的 `.github/workflows/harness-contract.yml` 与 `harness/tools/fetch-lane-selftest.sh`（都在 split prefix `harness/glasspane-harness` 之外），故 **fork 子树 tree 未变**、split 仓无需重推、**不触发 fork-diff 四桶、不取号**。父仓提交 `63c3f725`。放在 SYNCLOG 里是因为这把尺子（hook-liveness）量的就是这个 fork，且本线是它的 owner。
+
+### 缺陷
+
+本轮推 main 后主仓 CI `harness contract` 的 `hook-liveness vs upstream (latest)` job 红（run `47255206744`）。逐日志查（禁 tail 截断）：fetch 步骤最后一行在 `set -euo pipefail` 下硬 `require('$DIR/packages/opencode/package.json')` 做信息性打印，而**上游 anomalyco/opencode 已发 major bump**（v1.18.32 → v2.4.4，2026-12-03）并重组包结构——`packages/opencode/` 与 pin 的 `hooksFile packages/plugin/src/index.ts` 在 v2.4.4 全部 404（raw.githubusercontent.com 实测），只剩 `packages/{cli,core,ai,...}` 顶层包。于是 MODULE_NOT_FOUND，job 判成"fetch 崩了"。
+
+**为什么是缺陷不是噪声**：这条 lane 红的唯一含义应是探针的判决（"上游换地板/测不了"），而不是测量管道自己崩了。硬 require 崩溃让 job 红，但**没跑到探针**，把"基础设施故障"与"上游漂移"两种语义混成一条红——正是 `verify-published.ts` 的 `cannotObserve` 记过的同一种失效（会喊狼的闸最后被人关掉）。上游再发 major bump 必然复现。
+
+### 修法
+
+fetch 步骤只负责下载+解包+**容错**打印（候选 `packages/opencode → packages/cli → package.json`，均 `|| true`），判定权完全交给探针——读不到 pinned hooksFile 会 exit 2 回答"未观测"，workflow 把 exit 2 判为红（冻结升级待人工决策）。诚实红，非管道崩溃红。
+
+### 固定点测试 + 反向验证
+
+新增 `harness/tools/fetch-lane-selftest.sh`（与 `probe-lane-selftest.sh` 同口径）：抽 workflow 真 fetch 步骤正文、离线喂两棵桩树（v2.x 缺 packages/opencode/、v1.x pinned 形状）、stub curl 写真 tarball 真跑解包+打印。接进 pinned job 的离线自洽步骤常驻。
+
+反向验证：改回硬 require → fetch-lane-selftest **红**点名 `Cannot find module .../packages/opencode/package.json`（MODULE_NOT_FOUND）；核回 → 绿。证明能抓回归。
+
+### 闸读数
+
+`check-workflows --self-test` 48 cases 全过、`check-workflows` 5 files clean、`fetch-lane-selftest` rc=0、`probe-lane-selftest` rc=0（探针自测未被打扰）。pinned job `hook-liveness vs upstream (pinned)` 仍绿（pin v1.18.32 未动，本轮不升级——上游 v2.x 是 major 重组，升级属人读的 drift 决策，本线不擅自代决）。
+
+### 本轮替用户做的决定
+
+- **修 fetch 崩溃但不升级 pin**（依据：pin 升级 = 接受上游 v2.x 重组，属 `hook-liveness --probe` 的 drift 决策口径"由人看的人决"，本线无权擅自把 fork base 从 v1.18.32 跨 major 挪到 v2.4.4）。回滚：`git revert 63c3f725`。
+- **未观测项**：latest job 修后是否绿未在真 runner 上观测（本轮不重新 dispatch 主仓 workflow）。补跑命令：`gh workflow run harness-contract.yml --repo jingzhao-l/GlassPane`，或等下周一 06:17 UTC 定时触发；预期 latest job 走到探针、探针回 exit 2、step 判红并写"未观测"摘要（诚实红，非 fetch 崩溃红）。
+
+---
+
 ## 2026-12-04 · 纯审查轮（零代码改动、不取号）
 
 ### 〇、本轮性质
