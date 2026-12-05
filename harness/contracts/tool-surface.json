@@ -8,13 +8,13 @@
     "ratio": "surface / (engine + mcp-shell + fork)"
   },
   "observedAt": "2026-12-05",
-  "engineLoc": 33746,
+  "engineLoc": 33780,
   "engineFiles": 67,
   "surfaces": {
     "mcpShell": {
       "loc": 13046,
       "files": 16,
-      "ratio": 0.2125,
+      "ratio": 0.2124,
       "byFile": {
         "mcp-shell/src/tools.ts": 3169,
         "mcp-shell/src/engine-client.ts": 2303,
@@ -1238,7 +1238,7 @@
           "lines": 36
         }
       ],
-      "ratio": 0.2377,
+      "ratio": 0.2376,
       "vendorExcluded": {
         "files": 0,
         "lines": 0
