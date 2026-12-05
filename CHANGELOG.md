@@ -3,6 +3,45 @@
 本文件记录 GlassPane 的值得注意的变更。格式遵循 Keep a Changelog，版本号遵循 Semantic Versioning，条目按时间倒序。
 
 
+## [1.31.19] — 2026-12-05
+
+**版本判断：patch。** 四条判据一条没碰：状态文件字段没动、退出码集合没动、CLI 参数没动、
+npm 包 `bin` 声明没动。本版两条产品面改动都是正确性审查（bugbot）审出的 P2，只把已声明的
+诚实性口径补齐，不改产品形状。
+
+- **修的缺陷（正确性审查 P2-1 · updater socket 解析器对歧义状态根静默猜第一个）**：
+  `lib/idle.js` 的 `resolveEngineSocket` 与 `lib/policy.js` 的 swap 闸对同一个歧义形状给出
+  两种答案。作业 argv 把状态根指了两处（`--state-dir A … --state-root B`）时，swap 闸判
+  `unknown` 并拒换（"哪个根它在写不可判定，不猜"），而 socket 解析器只取**第一个**值——
+  于是 idle probe 会探一个**从没被问过的 daemon**，给出关于错误进程的「空闲 / 不可达」
+  判决。两道门口径不一致，违反本仓 "unknown is not fine" 红线。
+  - **修法**：作业点名两个不同状态根时 `resolveEngineSocket` 返回 `null`，让 `probeIdle`
+    走既有的 busy-or-unreachable 路径（绝不 `mayRestart: true`）。两个旗标指向**同一根**
+    （去重后单一读数）不算歧义、照常解析——这条 CONTROL 用例防止修复退化成"见多值就拒"。
+    单旗标值解码不出回落到本次调用的 `stateRoot` 是既有测试钉住的设计（那是已知量、不是
+    猜测），保留不动。
+  - **证据**：反向变异——临时删掉 `readings.length > 1` 那一行，具名用例「作业点名两个不同
+    状态根 ⇒ 不可判定，拒答而不是猜第一个」变红（AssertionError）；恢复即绿。隔离跑全
+    updater 套件 818 pass / 0 fail / 0 skipped。
+
+- **修的缺陷（正确性审查 P2-2 · 面板把"任何确认都过不去"的门说成"等你给确认"）**：
+  `signature-anchor-changed`（`updater/lib/trust.js`：只能由人编辑 `<stateRoot>/trust.json`
+  的锚字段，给任何 `--consent` 都过不去）落在 `ConsentGate.none`，面板渲染「这一道确认要由
+  你本人给出」——读者会去找一个**根本不存在的开关**。把一道只能人手改锚的门说成一扇签了字
+  就过得去的门，比不给动作更糟，是诚实性缺陷。
+  - **修法**：新增 `ConsentGate.anchorChanged` 分支，`consentGate` 认出该代号走它；按钮禁用
+    理由与状态行提示各加一句「这一道**给确认也过不去**、只能由人打开 trust.json 改锚」，与
+    `.none`（真的只等你确认）说得不一样。
+  - **证据**：反向变异——把 `consentGate` 的 `return .anchorChanged` 临时改成 `.none`
+    （其余结构不动、仍编译），两条具名用例变红（`testSignatureAnchorChangedSaysConsentCannot
+    ClearIt`、`testSignatureAnchorChangedPromptDistinguishesItselfFromPlainConsent`）；恢复即绿。
+    `UpdatePanelTests` 61 tests / 0 failures。
+
+**harness 棘轮**：面 A/B 基线因上面 P2-2 修复（`UpdatePanelLogic.swift` 净增 34 行）重记，
+engine 33746 → 33780 LOC；两个面占比各降 0.0001（分母微增、分子不变），crossing check 早已
+花费、本轮靠 LOC 棘轮守，`--record` 未洗掉任何非本线红。
+
+
 ## [1.31.18] — 2026-11-29
 
 **版本判断：patch。** 四条判据一条没碰：状态文件字段没动、退出码集合没动（仍是
