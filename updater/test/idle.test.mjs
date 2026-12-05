@@ -165,6 +165,20 @@ test('which socket to probe is resolved the way the daemon resolves it', () => {
     path.join('/root', 'daemon.sock'),
     '旗标读不出值时回到本次调用的根，不能凭空拼一个',
   )
+  // 作业把状态根指了两处：与 `policy.js` 的 swap 闸同一口径，"它在写哪个根"不可判定，
+  // 两个值各指向一个不同的 daemon。必须拒答（null → probe 答 busy-or-unreachable），
+  // 而不是抓第一个根去探一个从没被问过的进程。
+  assert.equal(
+    resolveEngineSocket({ env: {}, jobArgs: ['glasspaned', '--state-dir', '/ours', '--state-root', '/other'], stateRoot: '/root' }),
+    null,
+    '作业点名两个不同状态根 ⇒ 不可判定，拒答而不是猜第一个',
+  )
+  // CONTROL：两个值相同（去重后只剩一个读数）不算歧义，照常解析。
+  assert.equal(
+    resolveEngineSocket({ env: {}, jobArgs: ['glasspaned', '--state-dir', '/same', '--state-root', '/same'], stateRoot: null }),
+    path.join('/same', 'daemon.sock'),
+    '两个旗标指向同一根不算歧义（去重后单一读数）',
+  )
   assert.equal(
     resolveEngineSocket({ env: {}, jobArgs: [], stateRoot: '/named/root' }),
     path.join('/named/root', 'daemon.sock'),

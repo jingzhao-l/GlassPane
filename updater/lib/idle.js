@@ -26,7 +26,7 @@ import process from 'node:process'
 
 import { CODES } from './codes.js'
 import { updaterCommand } from './invocation.js'
-import { stateDirFromArgs } from './policy.js'
+import { stateDirFromArgs, stateDirReadings } from './policy.js'
 
 export const PROBE_METHOD = 'probe_status'
 export const DEFAULT_PROBE_TIMEOUT_MS = 5_000
@@ -175,6 +175,11 @@ export function resolveEngineSocket({ env = process.env, jobArgs = [], stateRoot
     if (args[i] === '--socket-path' && typeof args[i + 1] === 'string') return args[i + 1]
     if (String(args[i]).startsWith('--socket-path=')) return String(args[i]).slice('--socket-path='.length)
   }
+  const readings = stateDirReadings(args)
+  // 与 `policy.js` 的 swap 闸同一口径：作业 argv 把状态根指了两处时，"它在写哪个根"不可判定，
+  // 两个值各指向一个不同的 daemon。返回 `null` 让 probe 答 busy-or-unreachable（绝不 mayRestart），
+  // 而不是抓第一个值去探一个从没被问过的进程——那正是 swap 闸拒换时避免的"关于错误 daemon 的判决"。
+  if (readings.length > 1) return null
   const named = stateDirFromArgs(args)
   const root = typeof named === 'string' && named !== '' ? named : stateRoot
   if (typeof root === 'string' && root !== '') {
