@@ -68,7 +68,16 @@ if [ -z "${dest:-}" ] || [ ! -d "${TARBALL_SRC:-}" ]; then
   exit 22
 fi
 top="$(basename "$TARBALL_SRC")"
-tar czf "$dest" -C "$(dirname "$TARBALL_SRC")" "$top"
+# Build the tarball OUTSIDE the tree being tarred, then move it into place. When the
+# destination sits inside the source tree, GNU tar (the CI runner's tar) reads the
+# growing archive as one of its own members and aborts with "file changed as we read
+# it" — the selftest died on its own plumbing rather than on the step under test. BSD
+# tar (this dev host) silently tolerates it, which is why this passed locally and only
+# went red on CI.
+stage="$(mktemp -d)"
+tar czf "$stage/bundle.tgz" -C "$(dirname "$TARBALL_SRC")" "$top"
+mv "$stage/bundle.tgz" "$dest"
+rmdir "$stage" 2>/dev/null || true
 EOF
 chmod 755 "$TMP/bin/curl"
 
