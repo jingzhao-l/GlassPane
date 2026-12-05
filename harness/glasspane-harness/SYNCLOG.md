@@ -3,6 +3,55 @@
 一次同步一条，倒序。每条必须给出：**改动面数字**（`fork-diff` 输出）、**跑了哪些闸、结果如何**、**没跑的部分照实写没跑**。
 
 
+## 2026-12-05 · patch 0.15.19 —— 收口内核追平 0.1.21 的发布形态缺口（release-artifact 红）
+
+### 〇、改动面数字
+
+`fork-diff vs v1.18.32: 4625/6775 byte-identical, 299 edited, 143 added, 1708 deleted`——四桶计数与 0.15.18
+**完全相同**（本版零产品代码改动，只动版本线 pin 与两份台账）。
+
+### 一、为什么取新号（本轮决定）
+
+`harness/tools/release-artifact.mjs --check` 报红：**已发布 v0.15.18 背后的子树 `4ebfdb05…` ≠ 主干
+`harness/glasspane-harness` 子树 `49e9e9e5…`**。分叉来自上一轮把 `iterate-kernel` pin 从 0.1.20 追到
+0.1.21（`9be30066` + `df50cda8`），这些字节进了主干、而 v0.15.18 已经发出、tag 不可移。逐文件核对：
+
+| 文件 | 差异方向 | 判据 |
+| --- | --- | --- |
+| `bun.lock` / `contracts/kernel-pin.json` / `contracts/kernel-conformance.json` / `docs/kernel-integration.md` / `packages/opencode/package.json` | 主干领先（0.1.21） | 内核 pin 真源 `kernel-pin.json` 在主干=0.1.21 |
+| `SYNCLOG.md` | 主干领先 114 行 | 纯追加台账，无回退 |
+
+**发布侧没有任何「主干没有的整文件或行」**——`release-artifact` 的 `RE-SPLIT RISK`（发布物独有字节会被
+重切覆盖）清零，故重切 + 取新号不丢任何字节。这是 `release-artifact` 的设计 remedy（`docs/release.md`
+步骤 3-4），不是绕过它。
+
+### 二、跑了哪些闸、结果如何
+
+- `fork-diff`：四桶 `299/143/1708` 不变，`--check` 绿（金样本轮无需重记——零源码改动）。
+- `tool-surface` / `surface-semantics` / `brand-surface`：全绿；brand 血缘 **9710 未增**（0.15.19 条目无
+  裸 `opencode` token）。
+- `product-surface`：**6644 一致 / 0 问题 @0.15.19**（它自己抓版本线两处 + 六处 curl pin + bun.lock header
+  必须认同一个号，本轮升号后逐条改对）。
+- `hook-liveness`：21 hooks 无漂移。
+- `kernel-pin --check`：`iterate-kernel@0.1.21` 与 lock integrity 及 26 契约文件逐条 sha256 对。
+- `release-artifact --check`：`split-main` 一致 + `artifact`（本版 tag 树 == 主干子树）一致，**红转绿**。
+- mcp-shell（父仓层，跨线复核）：从追平后的 lock `npm ci` + `npm test` → **764 通过 / 0 失败**（构建 rc=0）。
+- 四包 typecheck（opencode/tui/sdk-js/plugin）：全 rc=0。
+
+### 三、没跑的部分照实写
+
+- 整包构建 `bun run build --single` **未在本机跑**（>10 分钟；本版零代码改动，不触发分叉面）。darwin
+  arm64/x64 二进制与 npm 端到端由 release 流程（`binaries`/`checksums`+GPG）与 `verify-published` 覆盖。
+
+### 四、本轮替用户做的决定 → 依据 → 回滚
+
+1. **取新号 0.15.19（patch）**——依据：`release-artifact` 要求「已发布 tag 背后的树 == 主干」，内核追平
+   让二者分叉且 tag 不可移；remedy 即切下一号。回滚：不推 tag 则 registry 不变，仅主干多一个号（无害）。
+2. **重切 subtree split 并 fast-forward 推 split main**——依据：split tree hash `49e9e9e5…` 与主干子树
+   逐字相等；fast-forward 覆盖（`5d051783…`→`e8ba21d1…`），无 `--force`。回滚：split main 是快进，可
+   `git push harness <old-sha>:refs/heads/main` 回退（old=`5d05178337c89b355afd315e161b3c0fc25f675f`）。
+
+
 ## 2026-12-04 · 附记 —— 主仓 `harness contract` 探测 lane 修一条 fetch 崩溃（跨线修，父仓层）
 
 > **这一条不在 harness 子树内**：改动文件是父仓的 `.github/workflows/harness-contract.yml` 与 `harness/tools/fetch-lane-selftest.sh`（都在 split prefix `harness/glasspane-harness` 之外），故 **fork 子树 tree 未变**、split 仓无需重推、**不触发 fork-diff 四桶、不取号**。父仓提交 `63c3f725`。放在 SYNCLOG 里是因为这把尺子（hook-liveness）量的就是这个 fork，且本线是它的 owner。

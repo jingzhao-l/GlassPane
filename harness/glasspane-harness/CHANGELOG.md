@@ -8,7 +8,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); the product 
 semantic versioning starting at `0.1.0` (pre-1.0: the surface may still move, the evidence
 contract does not).
 
-<!-- [Unreleased] 保留注释行，本轮归入 [0.15.18] -->
+<!-- [Unreleased] 保留注释行，本轮归入 [0.15.19] -->
+
+## [0.15.19] — 2026-12-05
+
+> **取 patch**：收口内核追平 0.1.21 的发布形态缺口——`release-artifact` 报「已发布 v0.15.18 背后的树
+> ≠ 主干」。无新代码改动，本版承载的是让 tag 重新等于主干的记账与 pin 追平。
+
+**为什么取新号**：`harness/tools/release-artifact.mjs --check` 量出 v0.15.18 背后的子树
+（`4ebfdb05…`）与主干（`49e9e9e5…`）在 6 个非台账文件上分叉——上一轮把 `iterate-kernel` pin 从
+0.1.20 追到 0.1.21（`bun.lock`、`contracts/kernel-pin.json`、`contracts/kernel-conformance.json`、
+`packages/opencode/package.json`、`docs/kernel-integration.md`、`SYNCLOG.md`），这些字节进了主干但
+v0.15.18 已经发出、tag 不可移。结果是「用户装到的」与「仓库声称发出的」不是同一份字节。remedy 是
+切下一个 patch 号：本版 tag 的树即主干，五处非台账差异全部落进本版，无 allowance 适用。
+
+**内容（发现 1 条 / 修复 1 / 未修 0）：**
+
+- `release-artifact` gate：从红转绿。`split-main` 一致（`49e9e9e5…`）、`artifact` 一致（本版 tag 的树
+  == 主干 `harness/glasspane-harness` 子树）。
+- 逐文件核对被覆盖/落后内容：6 处差异全部是**主干领先**（内核 0.1.21），发布侧没有任何
+  「主干没有的整文件或行」——重切与重发不丢字节（`release-artifact` 的 `RE-SPLIT RISK` 清零）。
+
+**怎么证的**：`release-artifact.mjs --check` 两格（`split-main`/`artifact`）转绿；六把尺子 +
+`product-surface` + `kernel-pin --check`（0.1.21 与 lock integrity 及 26 契约文件逐条 sha256）全绿；
+mcp-shell 从追平后的 lock `npm ci` + `npm test` 764 通过 / 0 失败。版本线两处 + bun.lock + 六处 curl
+pin（README 双语、`product.json`、`scripts/install.sh`、`docs/install.md` ×2）同批追平 `0.15.19`。
+
+**未观测（物理边界）**：整包构建 `bun run build --single` 未在本机跑（>10 分钟），二进制与 npm
+端到端由 release 流程与 `verify-published` 覆盖。
 
 ## [0.15.18] — 2026-12-03
 
