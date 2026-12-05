@@ -248,6 +248,47 @@ final class UpdatePanelTests: XCTestCase {
                       "要说清是哪一道门：\(buttons.applyReason ?? "")")
     }
 
+    /// `signature-anchor-changed` 是**任何确认都过不去**的一道（只能人编辑该状态根的
+    /// `trust.json` 锚字段，`updater/lib/trust.js`）。面板若沿 `.none` 那句"要由你本人给出"，
+    /// 读者会去找一个不存在的开关。反向变异：把新分支删掉让它落回 `.none`，
+    /// 下面"给确认也过不去"的断言就变红。
+    func testSignatureAnchorChangedSaysConsentCannotClearIt() {
+        let buttons = UpdatePanel.buttons(for: .reading(
+            .needsConsent, staged: false, current: "1.6.2", stagedVersion: "1.6.3",
+            code: "signature-anchor-changed"
+        ))
+        XCTAssertFalse(buttons.consentEnabled, "这一道不靠确认过，所以不出现「信任这个发布」那枚")
+        XCTAssertFalse(buttons.applyEnabled)
+        XCTAssertEqual(buttons.applyArguments, [])
+        let reason = buttons.applyReason ?? ""
+        XCTAssertTrue(reason.contains("给确认也过不去"), "要点明确认无用：\(reason)")
+        XCTAssertTrue(reason.contains("trust.json"), "要指出人去改哪个文件：\(reason)")
+
+        // 与 `.none` 那道（真的只等你确认）说得不一样：同一个「按不动」，理由不同。
+        let foreign = UpdatePanel.buttons(for: .reading(
+            .needsConsent, staged: false, current: "1.6.2", stagedVersion: "1.6.3",
+            code: "non-default-state-dir"
+        ))
+        XCTAssertFalse((foreign.applyReason ?? "").contains("给确认也过不去"),
+                       "能靠确认过的门不该被说成确认无用：\(foreign.applyReason ?? "")")
+    }
+
+    /// 提示条那一处同样要分：锚变了不能被说成"只有你给得了"的确认。
+    func testSignatureAnchorChangedPromptDistinguishesItselfFromPlainConsent() {
+        let anchor = UpdatePanel.promptText(
+            snapshot: UpdatePanel.Snapshot(
+                reportedStatus: .needsConsent, storedStatus: .needsConsent, code: "signature-anchor-changed",
+                current: "1.6.2", latest: "1.6.3", lastCheckAt: nil,
+                stagedVersion: "1.6.3", stagedDigest: digest,
+                lastErrorCode: "signature-anchor-changed", lastErrorMessage: nil, commandMessage: nil,
+                disabled: false, autoApply: true, exitCode: 2, command: "check"
+            ),
+            status: .needsConsent, now: now
+        ) ?? ""
+        XCTAssertTrue(anchor.contains("给确认也过不去"), anchor)
+        XCTAssertFalse(anchor.contains("只有你给得了"), "这句是 .none 的话，会误导人去找开关：\(anchor)")
+    }
+
     /// 提示条同样得按门分说法。反向变异：三种门共用"跨大版本升级"那一句——
     /// 一个只是没签名的发布会被说成"可能改变对外行为"，用户据此按下的确认就不是他要给的那个。
     func testConsentPromptNamesTheGateThatIsActuallyStandingThere() {

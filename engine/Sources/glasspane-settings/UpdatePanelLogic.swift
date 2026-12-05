@@ -454,6 +454,10 @@ enum UpdatePanel {
         case unsignedRelease
         /// 面板不代签的门，或读不出是哪一道：只能把门说出来，不能给一个按不动的按钮。
         case none
+        /// 签名锚变了（`signature-anchor-changed`）：**任何确认都过不去**的一道——
+        /// 只能由人去改 `<stateRoot>/trust.json` 里那个锚字段（`updater/lib/trust.js`）。
+        /// 与 `.none` 的分别在于：`.none` 说的是"这道要由你本人给确认"，而这一道给确认也没用。
+        case anchorChanged
     }
 
     /// 三道门里面板能代签的那两种，各自要 updater 收下的 `--consent` 取值。
@@ -467,6 +471,8 @@ enum UpdatePanel {
             return .unsignedRelease
         case "consent-required":
             return .major
+        case consentGateSignatureAnchorChanged:
+            return .anchorChanged
         case .some:
             return .none
         case nil:
@@ -525,6 +531,12 @@ enum UpdatePanel {
 
     /// `updater/lib/policy.js` 给 `non-default-state-dir` 那道门配的 `--consent` 代号本体。
     static let nonDefaultStateDirCode = "non-default-state-dir"
+
+    /// 签名锚变了那一道（`updater/lib/codes.js` 的 `signatureAnchorChanged`）。
+    /// 它不是"等你确认"的门：`updater/lib/trust.js` 只认人编辑 `<stateRoot>/trust.json`
+    /// 的锚字段，给任何 `--consent` 都过不去。面板必须把这一道与"要由你本人给确认"的
+    /// `.none` 分开说，否则读者会去找一个不存在的开关。
+    static let consentGateSignatureAnchorChanged = "signature-anchor-changed"
 
     // MARK: - 「安装更新」这一枚的名字与标识（只有一个作者）
 
@@ -639,6 +651,24 @@ enum UpdatePanel {
                                         code: ctx.code),
                                toggleEnabled: true, toggleReason: nil,
                                applyArguments: [])
+            case .anchorChanged:
+                // 这一道**给确认也没用**：`updater/lib/trust.js` 只认人编辑
+                // `<stateRoot>/trust.json` 的锚字段。若沿 `.none` 那句"要由你本人给出"，
+                // 读者会去找一个根本不存在的开关——那是把一道只能人手改锚的门说成
+                // 一道签了字就过得去的门，比不给动作更糟。
+                let which = ctx.code ?? UpdatePanel.consentGateSignatureAnchorChanged
+                return Buttons(checkEnabled: true, checkReason: nil,
+                               applyEnabled: false,
+                               applyReason: "拦住更新的是「\(which)」：发布带的签名锚与这台机器钉住的不一致，"
+                                   + "这一道**给确认也过不去**——它只能由人打开该状态根下的 trust.json "
+                                   + "（0600，由已在运行的那一份程序写、发布包碰不到），"
+                                   + "把钉住的锚字段改成你核实过的新值；面板不会也不该代你做这个改动。"
+                                   + consentGateNextStepText(
+                                        updaterPath: ctx.updaterPath,
+                                        stateRoot: ctx.stateRoot,
+                                        code: ctx.code),
+                               toggleEnabled: true, toggleReason: nil,
+                               applyArguments: [])
             }
         case .upToDate, .applied:
             return Buttons(checkEnabled: true, checkReason: nil,
@@ -730,6 +760,10 @@ enum UpdatePanel {
                 return "\(version) 停在一道需要你本人判断的确认上（\(snapshot.code ?? "代号未给出")）："
                     + "这一道确认只有你给得了，所以这一屏那枚「\(Self.applyButtonTitle)」是按不动的；"
                     + "怎么走过去，写在它下面那一行里。"
+            case .anchorChanged:
+                return "\(version) 停在「签名锚变了」（\(snapshot.code ?? "signature-anchor-changed")）上："
+                    + "这一道**给确认也过不去**，只有人把这台机器钉住的签名锚改成你核实过的新值才放行，"
+                    + "所以「\(Self.applyButtonTitle)」按不动。具体改哪儿，写在它下面那一行里。"
             }
         }
         return nil
