@@ -28,6 +28,10 @@ v0.15.18 已经发出、tag 不可移。结果是「用户装到的」与「仓�
   == 主干 `harness/glasspane-harness` 子树）。
 - 逐文件核对被覆盖/落后内容：6 处差异全部是**主干领先**（内核 0.1.21），发布侧没有任何
   「主干没有的整文件或行」——重切与重发不丢字节（`release-artifact` 的 `RE-SPLIT RISK` 清零）。
+- 父仓层附修（不在发布物内）：`harness/tools/fetch-lane-selftest.sh` 在 GNU tar（CI runner）下
+  不再读自己正在写的归档——旧写法把归档直接写到落在被测源树内的 dest，GNU tar 报
+  "file changed as we read it" 自崩，本机 BSD tar 容忍故假绿。修为 dest 先外置再 `mv` 回。
+  父仓提交 `992e4255`；发布物字节不含此文件，故不影响本版。
 
 **怎么证的**：`release-artifact.mjs --check` 两格（`split-main`/`artifact`）转绿；六把尺子 +
 `product-surface` + `kernel-pin --check`（0.1.21 与 lock integrity 及 26 契约文件逐条 sha256）全绿；

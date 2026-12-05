@@ -3,6 +3,57 @@
 一次同步一条，倒序。每条必须给出：**改动面数字**（`fork-diff` 输出）、**跑了哪些闸、结果如何**、**没跑的部分照实写没跑**。
 
 
+## 2026-12-05 · 纯审查轮 + 接手 0.15.19 发布收尾（零产品代码改动、不取号）
+
+### 〇、本轮性质
+
+**两路审查双双零 P0/P1**（bugbot 同类代理：零 P0/P1/P2，仅 Info；security 同类代理：零 P0/P1，4 个 P2 全部经字节复核判"已诚实声明/上游继承/已有补偿闸"，维持现状）。本轮**零产品代码改动、零 CLI/产品形状变动**，故**不取新版本号**（pre-1.0 语义：patch 需修复、minor 需形状变动，两者均无），与 2026-12-04 纯审查轮先例一致。
+
+本轮实际产出：① 接手上一轮留下的 **0.15.19 发布收尾**（SYNCLOG 已写取号、split 已推、tag 已推，但 binaries/签名/npm 从未完成）；② 修一条**会自己崩的固定点测试**（父仓层，不触发布物字节）。
+
+### 一、上一轮遗留接手：0.15.19 发布收尾
+
+开工时 release-artifact 红两条（split-main 不一致 + artifact 报 v0.15.19 从未发布）。逐笔核清归属后发现：**这是并行 07:30 线已推进到一半的发版**，不是本轮新缺陷——SYNCLOG 已有 0.15.19 取号台账、`product.json` 已 0.15.19、主仓 release commit `1c16593d` + fork-diff 重记 `25b86cd0` 已推 origin，split 仓 main 与 v0.15.19 tag 都在、三个 tree 已收敛相等 `21d1eb09`。唯独 **tag push 触发的 release run 只构建了资产、没 publish npm**（设计如此：push 只构建，npm 是独立 dispatch）。
+
+本轮补完剩余两格：
+- **Release 资产**：tag push 触发的 run `47470137367` 完成 success——`version-check`/`create-release`/`binary darwin-x64`/`binary darwin-arm64`/`SHA256SUMS`/`Make the release visible` 全 success，Release **draft=false**、六资产齐（arm64.zip 46457943B + .asc 833B、x64.zip 48641394B + .asc 833B、SHA256SUMS.txt 204B + .asc 833B）、**targetCommitish=`ac5659d7`（等于被 tag 的 commit，非分支名）**。
+- **npm 发布**：显式 dispatch `gh workflow run release.yml --ref v0.15.19 -f publish_npm=true -f confirm=true`（run `47470811412`），registry 三包读数见收口证据。
+
+### 二、本轮修的唯一缺陷：fetch-lane-selftest 在 GNU tar 下自崩（父仓层）
+
+**缺陷**：`harness/tools/fetch-lane-selftest.sh`（父仓 `harness contract` lane 的固定点测试，量 fetch 步骤）在 CI runner（GNU tar）上自己崩 `tar: upstream-v2: file changed as we read it`，而本机（BSD tar）rc=0——**"会自己崩的固定点测试"这一类假绿**（红的是自测脚本的管道，不是被测步骤）。
+
+**根因**：stub curl 把归档直接 `tar czf "$dest"` 写到 dest，而 dest 落在被打包的同一源树内；GNU tar 把正被写入的归档也当成员读，报 "file changed" 退非零。BSD tar 静默容忍，所以本机绿、CI 红。
+
+**修法**：stub curl 先把归档打到 `$TMP` 之外的 stage 目录、再 `mv` 到 dest，使 tar 永不读自己正在写的文件。
+
+**反向验证（诚实标注）**：本机无 GNU tar（`gtar` 不存在），**无法在 BSD tar 下精确复现 CI 的非零退出**；改用等价手段证命中真因——把 dest 放进源树内跑旧写法，BSD tar 报 "Can't add archive to itself"（同一失效类别：归档读自己）；新写法（dest 先外置再 mv）tar rc=0 且归档不含自身。CI 侧的最终确认靠下次 `harness contract` 定时跑（或 `gh workflow run harness-contract.yml`），预期 pinned job 的 fetch-lane-selftest 转绿。
+
+**发布归属**：`fetch-lane-selftest.sh` 在**父仓** `harness/tools/`，**不在 split 子树 `harness/glasspane-harness/` 内**（`git ls-tree -r v0.15.19` 实测发布物不含它），故本修复**不触 fork 子树 tree、不触发 fork-diff 四桶、不影响 v0.15.19 发布物字节、无需取号**。父仓提交 `992e4255`。
+
+### 三、两路审查结论（判维持现状的依据）
+
+- **security 4 个 P2**：① 插件软链逃逸——已被 `GLASSPANE_HARNESS_TRUST_PROJECT_PLUGINS` 环境闸挡（`config.ts:517`）；② provider `.well-known` 远程 config merge——上游继承行为、以"用户配了该 provider token"为前提；③ npm 通道无产品签名——代码亲口披露"not checked on this channel"、`verify-published` 补偿 provenance attestation（`verify-published.ts:102-138` 实测已断言）；④ install.sh 未查 sigstore attestation——curl 兜底通道已真验 SHA256SUMS+.asc，npm 通道靠 `dist.integrity`。均**维持现状**（补偿控制到位、非静默跳过）。
+- **bugbot**：零必修。判定权 100% 留 Swift、`permission.ask` 死钩子未挂、能力门从 `hello.capabilities` 读、无自回显断言、`gp_diagnose` provider 归因非半修。Info 项（tool-surface crossing 已 spent、product.json 自有 registry 非上游 registry）均为已知状态非缺陷。
+
+### 四、闸读数（0.15.19 树，无产品代码改动）
+
+`fork-diff --check`：4625/6775 byte-identical, 299 edited / 143 added / 1708 deleted（与 0.15.18/0.15.19 一致，零漂移无需 `--record`）；`tool-surface` 无增长（面 A 21.25%/面 B 23.77% 棘轮守）；`surface-semantics` 0 hit/3 规则；`brand-surface` 血缘 9710 未增/26+2 产品文件+1323 源文件 0 hit；`product-surface` **6644 一致/0 问题**；`hook-liveness` 21 hooks 无漂移（bound 2/2）；`kernel-pin --check` iterate-kernel@0.1.21 + lock integrity + 26 契约文件逐条 sha256 对；`kernel-pin --probe` 0.1.21 即 latest（无漂移）；`kernel-conformance` 16 fixture 全对；opencode 固定点 **216 pass/0 fail**、TUI snapshot **37 pass/0 fail**；四包 typecheck 全 rc=0；`publish.ts --dry-run` 干净（wrapper tgz Shasum `de9c0a09…`）；主仓 `check-workflows --self-test` 48 cases、`check-workflows` 5 files clean、`check-doc-links` 275 内链 0 死链；`fetch-lane-selftest` rc=0（修复后）。
+
+### 五、本轮替用户做的决定 → 依据 → 回滚
+
+1. **不取新号**（依据：两路审查零 P0/P1、零产品代码改动、零形状变动；pre-1.0 语义下 patch/minor 均不成立）。回滚：无（不取号即无回滚点）。
+2. **接手并行线推进到一半的 0.15.19 发布、补完 npm dispatch**（依据：SYNCLOG 取号 + split/tag 已在 + release-artifact 报"v0.15.19 从未发布、无用户能装到主干字节"= 真未收口；npm 是 tag 之外的独立动作）。回滚：npm 包已发不可撤；若 wrapper/平台包有坏腿由 publish-gate 拒绝、remedy 取新号。
+3. **修 fetch-lane-selftest 自崩但只在父仓层、不动发布物**（依据：该文件不在 split 子树内，修它不影响 v0.15.19 字节）。回滚：`git revert 992e4255`。
+4. **不碰共享树上的 UU merge 冲突**（依据：19 个 UU 全在 `bridge/`/`engine/`/`installer/`/`updater/`，属 07:30 线在飞批次；按归属判非本线，保持原状点名）。回滚：无（未触碰）。
+
+### 六、未观测项
+
+- fetch-lane-selftest 在真 GNU tar runner 上是否转绿未观测（本机无 gtar）。补跑命令：`gh workflow run harness-contract.yml --repo jingzhao-l/GlassPane`，或等定时触发。
+- `latest` 探针 job 仍为**诚实红**（上游已 v2.4.5 重组、探针正确答"未观测"，非 fetch 崩溃红）——与 12-04 记录一致，属上游漂移信号非缺陷。
+- npm 端到端安装/验签见收口证据与 `verify-published`。
+
+
 ## 2026-12-05 · patch 0.15.19 —— 收口内核追平 0.1.21 的发布形态缺口（release-artifact 红）
 
 ### 〇、改动面数字
