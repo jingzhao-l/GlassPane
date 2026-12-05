@@ -2199,7 +2199,7 @@
     {
       "file": "bun.lock",
       "upstreamHash": "7b1f4b0e90c6b7c4269e9c2ff13b893ed2200f5c",
-      "forkHash": "56b68208c3f4acc7d5f80db50774cf869eb588d4"
+      "forkHash": "a1d0c554e3e56cd632db866499b7dedf4e1bf7c8"
     },
     {
       "file": "bunfig.toml",
@@ -2814,7 +2814,7 @@
     {
       "file": "packages/opencode/package.json",
       "upstreamHash": "3a44b8729b9f8eec7fbeffcd12fac65701327f5e",
-      "forkHash": "2f266fb6148f1ef16553a4c9a9bd37f178bfac3f"
+      "forkHash": "b3526e8a205d72178d9753a7fc94bf2e87fbfe15"
     },
     {
       "file": "packages/opencode/script/build.ts",
@@ -3609,7 +3609,7 @@
     {
       "file": "README.md",
       "upstreamHash": "b5a4c8ddd9794e8c20bd287603bfa0c336522796",
-      "forkHash": "00b9d0a4b51a9568a2f73b6505d7291f3b7e89c4"
+      "forkHash": "0efa01fdea014b6f4164627f97c7b2067f665844"
     },
     {
       "file": "script/beta.ts",
@@ -3841,7 +3841,7 @@
     },
     {
       "file": "CHANGELOG.md",
-      "forkHash": "50234a042e123a19ac609185fe12508ff15d9380"
+      "forkHash": "cb9be9880397a7362c77782cc6ce90071560e7e8"
     },
     {
       "file": "contracts/dependency-floors.json",
@@ -3877,7 +3877,7 @@
     },
     {
       "file": "docs/install.md",
-      "forkHash": "b3e00145513e7c43308578a68b789d2835f11ff0"
+      "forkHash": "12be578165e56747d82f8ed920cdea8ee9d0c8a4"
     },
     {
       "file": "docs/kernel-integration.md",
@@ -4189,11 +4189,11 @@
     },
     {
       "file": "product.json",
-      "forkHash": "d575951a1ee18a0bb2b3be0224977b18e6e921e3"
+      "forkHash": "f5c0de8b9ef173c14dd00d14292b96ef54a090fb"
     },
     {
       "file": "README.zh-CN.md",
-      "forkHash": "444c8b77639cabfcd244e00dc271e2541e838c0d"
+      "forkHash": "590975b26c5847312042d58822bcf0ce500f92dc"
     },
     {
       "file": "script/assert-ci-green.mjs",
@@ -4229,11 +4229,11 @@
     },
     {
       "file": "scripts/install.sh",
-      "forkHash": "6070f8e2c0a5520330e53123816bb732ad2c8da4"
+      "forkHash": "ade01a9e252adb4adbc8d7b096837472ffed37c4"
     },
     {
       "file": "SYNCLOG.md",
-      "forkHash": "ba1413c26e51f46a38f782bd1954dfd6e60e40a8"
+      "forkHash": "cb7f1d5341401e5a46b6e672a327e5df43210ac3"
     }
   ]
 }
