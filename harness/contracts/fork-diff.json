@@ -2199,7 +2199,7 @@
     {
       "file": "bun.lock",
       "upstreamHash": "7b1f4b0e90c6b7c4269e9c2ff13b893ed2200f5c",
-      "forkHash": "e3ff9e5963203029b5ccf73ea46c0182a0f36433"
+      "forkHash": "a4e534ead2dd28a0959b08d8adca9b3694711e7d"
     },
     {
       "file": "bunfig.toml",
@@ -2814,7 +2814,7 @@
     {
       "file": "packages/opencode/package.json",
       "upstreamHash": "3a44b8729b9f8eec7fbeffcd12fac65701327f5e",
-      "forkHash": "9fd9d27c8b37b951b59aed75f7a4d7482db2b9a4"
+      "forkHash": "7d9d0a0c3ed1f5df7f89cd335063a2d698c42f4e"
     },
     {
       "file": "packages/opencode/script/build.ts",
@@ -3609,7 +3609,7 @@
     {
       "file": "README.md",
       "upstreamHash": "b5a4c8ddd9794e8c20bd287603bfa0c336522796",
-      "forkHash": "f50c47e8d06c8dbd45e03a6f116a7368c2a16815"
+      "forkHash": "fc2fe12681ef022f19a50375c7d7ceaffcda5eec"
     },
     {
       "file": "script/beta.ts",
@@ -3841,7 +3841,7 @@
     },
     {
       "file": "CHANGELOG.md",
-      "forkHash": "1f5beca0cbaa6bb318a806cf8970b1bcdc8a9b53"
+      "forkHash": "682e42a0707cb2781da6700af3ab94a38bbaae6b"
     },
     {
       "file": "contracts/dependency-floors.json",
@@ -3877,11 +3877,11 @@
     },
     {
       "file": "docs/install.md",
-      "forkHash": "ff8cbe4d43e9a42d6ac464443cde6336e0b546a5"
+      "forkHash": "b1abf79e4081d421a1a628b6cf6e286a51495da0"
     },
     {
       "file": "docs/kernel-integration.md",
-      "forkHash": "930cdc4f6e6e93e382f92e011bf3670aff544ee8"
+      "forkHash": "8c7f8d700127af2e15b4e5da4e65134c4b181772"
     },
     {
       "file": "docs/migrate-from-opencode.md",
@@ -4189,11 +4189,11 @@
     },
     {
       "file": "product.json",
-      "forkHash": "32dec18cfbd39693cb4701726723df40ff530f61"
+      "forkHash": "dc68e9251e30633e0f8c1d3b7f0801bd61930ec7"
     },
     {
       "file": "README.zh-CN.md",
-      "forkHash": "6f12a2a7a977463ca65be325dc3164dee69da7b6"
+      "forkHash": "6d47849b5e1615714a4c6e0ef4bfd31d51cbb07a"
     },
     {
       "file": "script/assert-ci-green.mjs",
@@ -4229,7 +4229,7 @@
     },
     {
       "file": "scripts/install.sh",
-      "forkHash": "4d61e23ce697fc25dd4d501312aa7859a0031788"
+      "forkHash": "1cb3491716b71b30e83cd6169e8219aef37b4daa"
     },
     {
       "file": "SYNCLOG.md",
