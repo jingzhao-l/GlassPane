@@ -8,7 +8,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); the product 
 semantic versioning starting at `0.1.0` (pre-1.0: the surface may still move, the evidence
 contract does not).
 
-<!-- [Unreleased] 保留注释行，本轮归入 [0.15.20] -->
+<!-- [Unreleased] 保留注释行，本轮归入 [0.15.21] -->
+
+## [0.15.21] — 2026-12-06
+
+> **取 patch（烧号）**：`v0.15.20` tag 被推成 lightweight（`git push <sha>:refs/tags/` 只推指针，不含
+> 签名对象），Release 的 `version-check` 要求 signed annotated tag（`objecttype=tag`）而拒发；且
+> split 仓的 tag 保护规则拒删/拒覆盖该 ref（`push declined due to repository rule violations`）。
+> 0.15.20 的**字节已完整进入 split 仓 main**（fast-forward，tag `e2113745…` == split main tip），
+> 只是那枚 tag 形状不对、无法补救。本版承载与 0.15.20 完全相同的安全修复字节（四个直接依赖的
+> 修复版），仅换一个能带签名的 tag 号。取 patch（同批内容重发，无新代码）。
+
+**内容（与 0.15.20 逐字节相同的安全收口）：** `dompurify` 3.5.0、`glob` 14.0.6、`minimatch`
+11.0.8、`ws` 8.23.0。**怎么证的**：split 仓 main 已在 `e2113745…`（含全部依赖修复与文档 curl
+pin），本版仅把版本线两处 + 5 处 curl pin + lockfile version 从 0.15.20 改到 0.15.21，并用
+`git tag -s` 重打签名 annotated tag。
 
 ## [0.15.20] — 2026-12-06
 
