@@ -3,6 +3,31 @@
 本文件记录 GlassPane 的值得注意的变更。格式遵循 Keep a Changelog，版本号遵循 Semantic Versioning，条目按时间倒序。
 
 
+## [1.31.20] — 2026-12-06
+
+**版本判断：patch。** 四条判据一条没碰：状态文件字段没动、退出码集合没动、CLI 参数没动、
+npm 包 `bin` 声明没动。本版把 `mcp-shell` 的 `iterate-kernel` 依赖追平到 0.1.22 并新增一道
+lock-pin 同步闸，不改产品形状。
+
+- **修的缺陷（正确性审查 P1 · kernel bump 漏了 mcp-shell 的嵌套 lock）**：上游 kernel cron 那条线
+  的 a18ccda5 把 `mcp-shell/package.json` 的 `iterate-kernel` 升到 0.1.22，但漏了
+  `mcp-shell/package-lock.json`（仍 0.1.21）。`npm ci` 只信 lock、对 manifest/lock 不同步
+  fail closed（`EUSAGE: lock file's iterate-kernel@0.1.21 does not satisfy 0.1.22`），CI 的
+  install-gate 与 mcp-shell 两条 lane 一装即红；而三道既有契约闸（`bundle-kernel-schemas`
+  三同号、`check-kernel-corpus` 的 mcp-shell leg、`tool-surface`）读的都是 manifest /
+  node_modules / fork pin，没有一道读 lock，所以全绿放行。**修法**：在隔离副本里以 mcp-shell
+  为独立根重跑 `npm install`，让嵌套 lock 跟到 0.1.22（integrity 与 fork kernel-pin / 根 lock
+  逐字一致）。
+- **新增回归闸**：`mcp-shell/test/daily-20261206-lock-pin-sync.test.mjs`——按 `npm ci` 的读法
+  断言 manifest 的每个依赖 pin 与它自己的 lock 一致、且 lock 物化的 `iterate-kernel` 等于
+  manifest 钉的版本。反向变异（把 lock 临时退回 0.1.21）时两条具名用例变红，恢复即绿。
+- **harness 棘轮**：a18ccda5 的 kernel bump 改了 4 个 fork 文件却没跟记 `fork-diff` /
+  `tool-surface` 金样，`harness-rulers` lane 双双转红、会按住本仓发版；本版随同追平两条金样
+  （只吸收"换内核版本"这一次有意 attribution 变化，未洗掉任何非本线 LOC 增长）。
+
+**本版不含 `[Unreleased]`**（开工时该段为空），不重复 1.31.19 已发出的内容。
+
+
 ## [1.31.19] — 2026-12-05
 
 **版本判断：patch。** 四条判据一条没碰：状态文件字段没动、退出码集合没动、CLI 参数没动、
