@@ -80,7 +80,7 @@
     "packages/core/src/plugin/skill/customize-harness.md"
   ],
   "lineage": {
-    "occurrences": 9717,
+    "occurrences": 9716,
     "filesScanned": 3358
   },
   "shippedFiles": 1323,
