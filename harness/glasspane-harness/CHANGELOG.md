@@ -8,7 +8,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); the product 
 semantic versioning starting at `0.1.0` (pre-1.0: the surface may still move, the evidence
 contract does not).
 
-<!-- [Unreleased] 保留注释行，本轮归入 [0.15.21] -->
+<!-- [Unreleased] 保留注释行，本轮归入 [0.15.22] -->
+
+## [0.15.22] — 2026-12-06
+
+> **取 patch**：承载 `iterate-kernel` 0.1.21 → 0.1.22 的消费方追平字节。canonical 内核
+> （`iterate-skill/kernel`）按它自己的节奏发了 0.1.22；本版把 fork 的依赖 pin、lock 与
+> 出处金样追平到那一版，让「已发布 harness tag 的树 == 主干 harness 子树」这条
+> `release-artifact` 等式重新成立（GlassPane 主仓发版闸 `assert-tag-ready` 依赖它）。
+> 产品面无新增能力：状态文件字段、退出码集合、CLI 参数、npm 包 `bin` 声明一条没碰。
+
+**内容**：`bun.lock` 与 `packages/opencode/package.json` 的 `iterate-kernel` 0.1.21 →
+0.1.22；`contracts/kernel-pin.json` / `contracts/kernel-conformance.json` 出处金样随同号重记；
+版本线位点（`product.json`、`packages/opencode/package.json`、`bun.lock` 头、`install.sh`
+注释 pin、`docs/install.md` 两条 curl、README 双语 curl pin）0.15.21 → 0.15.22。
 
 ## [0.15.21] — 2026-12-06
 

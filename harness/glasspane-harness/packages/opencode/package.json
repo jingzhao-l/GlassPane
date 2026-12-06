@@ -1,6 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
-  "version": "0.15.21",
+  "version": "0.15.22",
   "name": "glasspane-harness",
   "type": "module",
   "license": "MIT",
