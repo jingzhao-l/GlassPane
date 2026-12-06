@@ -2102,3 +2102,23 @@ updater 签名硬闸+原子 apply、install.sh 钉 tag+tag 验签）。GUI 会�
 4. **registry 回查**：`npm view glasspane-mcp@1.31.17 version --prefer-online` 与
    `glasspane-install@1.31.17 version --prefer-online` 均 `1.31.17`，与 `--ref v1.31.17` 被发的
    tag 树一致。
+
+## 2026-12-06 · v1.31.20 取号日真机核对
+
+被测产物＝main `db9aa91e` 的 debug 构建 `engine/.build/debug`。本轮产品面改动只有
+`mcp-shell/package-lock.json` 的 `iterate-kernel` 版本追平（0.1.21→0.1.22）+ 一道 lock-pin
+同步回归测试；`glasspane-settings` / 面板 / 引擎代码零改动。
+
+1. **daemon `--permissions`（隔离 `--state-dir`）**：exit 0、`verdict=granted`，三席
+   accessibility / input-monitoring / screen-recording 全 granted；developer-tools 诚实
+   `unverifiable` 并给可执行 next `<binary> --check-developer-tools`（TCC 无查询 API，本命令
+   不量它，不代判）。命令自报「`--permissions` reads no state」，实测不写状态根。
+2. **发布物 e2e**：树内 `npm pack` 产 `glasspane-mcp-1.31.20.tgz` → 装进干净前缀 →
+   stdin `initialize` 回包 `serverInfo.name="glasspane-mcp"`、`version="1.31.20"`、
+   `protocolVersion="2024-11-05"`，stderr 0 行。
+3. **面板六页 AX `kAXPressAction` 走查未做**：本轮 `glasspane-settings` 零改动，接续
+   2026-11-28 那轮"已做完"的六页走查结论（六个 nav 标识全 result=0 OK）适用——同一批
+   面板代码，本轮没有触碰。补上它（若面板代码后续有改动）的那条命令：起
+   `GlassPane.app --state-dir <临时根>` 后用 Swift AX helper 对
+   `gp-nav-{permissions,evidence,projects,approvals,recipes,updates}` 逐个
+   `AXUIElementPerformAction(el, kAXPressAction)` 断言 result=0。
