@@ -2,7 +2,7 @@
   "baseTag": "v1.18.32",
   "forkPath": "harness/glasspane-harness",
   "referenceClone": ".external/opencode",
-  "observedAt": "2026-12-05",
+  "observedAt": "2026-12-06",
   "counts": {
     "identical": 4625,
     "edited": 299,
@@ -2199,7 +2199,7 @@
     {
       "file": "bun.lock",
       "upstreamHash": "7b1f4b0e90c6b7c4269e9c2ff13b893ed2200f5c",
-      "forkHash": "a1d0c554e3e56cd632db866499b7dedf4e1bf7c8"
+      "forkHash": "d86773eb85e093671022087bb073a67db4ef611f"
     },
     {
       "file": "bunfig.toml",
@@ -2654,7 +2654,7 @@
     {
       "file": "packages/core/package.json",
       "upstreamHash": "ad0fe5b6480ba29e21e102b1132e97d54f1b8b52",
-      "forkHash": "e2274f80d3201c1578d9688149b5a0550c62012b"
+      "forkHash": "cd9153a7e8c81d4203dda4f784a149eea7339050"
     },
     {
       "file": "packages/core/src/config.ts",
@@ -2814,7 +2814,7 @@
     {
       "file": "packages/opencode/package.json",
       "upstreamHash": "3a44b8729b9f8eec7fbeffcd12fac65701327f5e",
-      "forkHash": "b3526e8a205d72178d9753a7fc94bf2e87fbfe15"
+      "forkHash": "84a7c9b03e7d9090d3af58881486506f94ca4fc4"
     },
     {
       "file": "packages/opencode/script/build.ts",
@@ -3304,7 +3304,7 @@
     {
       "file": "packages/session-ui/package.json",
       "upstreamHash": "2164064facf201bdfdff6f7d96eeb18b76876f4c",
-      "forkHash": "52ef4e0f0bc06503f98e82a0e7966f7c3f2f232d"
+      "forkHash": "cb4b5cd3f1dd4ec44b9c0ec5fc893cd7d5c5f8b2"
     },
     {
       "file": "packages/tui/src/app.tsx",
@@ -3599,7 +3599,7 @@
     {
       "file": "packages/ui/package.json",
       "upstreamHash": "49d6d7d130f2d585beca209d24e665293c3785cc",
-      "forkHash": "04956b2cdef4582c1c648317a48cd0e08258bb16"
+      "forkHash": "93d0b399dfc97ec3321f9a1b0a0629f4642bdae0"
     },
     {
       "file": "packages/ui/script/publish.ts",
@@ -3609,7 +3609,7 @@
     {
       "file": "README.md",
       "upstreamHash": "b5a4c8ddd9794e8c20bd287603bfa0c336522796",
-      "forkHash": "0efa01fdea014b6f4164627f97c7b2067f665844"
+      "forkHash": "61e21b7034f3df112cb3122ff85ca547d027d535"
     },
     {
       "file": "script/beta.ts",
@@ -3841,7 +3841,7 @@
     },
     {
       "file": "CHANGELOG.md",
-      "forkHash": "c733ef7d04d75761426c39d80df5b45f942b1be5"
+      "forkHash": "9ec7df9be9fdf5fa3d62357d17d9fc1187750d46"
     },
     {
       "file": "contracts/dependency-floors.json",
@@ -3877,7 +3877,7 @@
     },
     {
       "file": "docs/install.md",
-      "forkHash": "12be578165e56747d82f8ed920cdea8ee9d0c8a4"
+      "forkHash": "c7eba7979b5bab73b717ae00e23f4f51e3f76361"
     },
     {
       "file": "docs/kernel-integration.md",
@@ -4189,11 +4189,11 @@
     },
     {
       "file": "product.json",
-      "forkHash": "f5c0de8b9ef173c14dd00d14292b96ef54a090fb"
+      "forkHash": "faabd08cfa910af27b6c728a54b8d465904ebd82"
     },
     {
       "file": "README.zh-CN.md",
-      "forkHash": "590975b26c5847312042d58822bcf0ce500f92dc"
+      "forkHash": "472f6f0424ab0202a3ca2edc301ae67a792ac433"
     },
     {
       "file": "script/assert-ci-green.mjs",
@@ -4229,11 +4229,11 @@
     },
     {
       "file": "scripts/install.sh",
-      "forkHash": "ade01a9e252adb4adbc8d7b096837472ffed37c4"
+      "forkHash": "48a93e87c85bfbe606ef1b22f22ddda0d247ed01"
     },
     {
       "file": "SYNCLOG.md",
-      "forkHash": "f84b054d13bfe5a842b1409947933a272820d5bb"
+      "forkHash": "f7488298a10e1f55fb2ce3f9e93555f1aebb62d5"
     }
   ]
 }
