@@ -8,7 +8,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); the product 
 semantic versioning starting at `0.1.0` (pre-1.0: the surface may still move, the evidence
 contract does not).
 
-<!-- [Unreleased] 保留注释行，本轮归入 [0.15.22] -->
+<!-- [Unreleased] 保留注释行，本轮归入 [0.15.23] -->
+
+## [0.15.23] — 2026-12-06
+
+> **取 patch**：安全收口。收掉 GitHub Dependabot 报的 4 条 fork 直接依赖漏洞，全部升到
+> 修复版；版本线位点 0.15.22 → 0.15.23。状态文件字段、退出码集合、CLI 参数、npm 包
+> `bin` 声明一条没碰。
+
+**内容（4 条 open alerts 全清）**：`glob` 14.0.2 → **14.0.6**（root `package.json` devDeps；
+GHSA-qxr8-q827-836c + GHSA-c6wh-w8c3-cv3g）、`minimatch` 11.0.8 → **11.0.10**（`packages/core`
++ `packages/opencode`；GHSA-3924-r96c-gp9w）。
+
+**0.15.21 那批漏了什么**：它只把 `glob` 升到 14.0.6，`minimatch` 停在 11.0.8、root 面的 `glob`
+也漏了。本批把四处全追到修复版。fork 仅用 patch 级不变 API（`minimatch()`、`glob()`/`globSync()`
+/`GlobOptions`），无破坏性。`bun install` 重写 `bun.lock`：root `glob@14.0.2→14.0.6`、
+`minimatch@11.0.8→11.0.10`、`glob/minimatch` 内嵌 `minimatch@11.0.1→11.0.8`（随 glob 14.0.6 的
+新要求）。`product-surface` 6644 agreements / 0 problem。
 
 ## [0.15.22] — 2026-12-06
 
