@@ -8,7 +8,33 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); the product 
 semantic versioning starting at `0.1.0` (pre-1.0: the surface may still move, the evidence
 contract does not).
 
-<!-- [Unreleased] 保留注释行，本轮归入 [0.15.19] -->
+<!-- [Unreleased] 保留注释行，本轮归入 [0.15.20] -->
+
+## [0.15.20] — 2026-12-06
+
+> **取 patch**：fork 侧四个带已知安全公告的直接依赖升级到修复版。本版是 12-06 纯审查轮
+> 发现的真实安全缺陷收口——Dependabot 报 5 条 high + 10 条 moderate，全部落在
+> glasspane-harness 自己的直接依赖清单（7 处），不是上游传递依赖。
+
+**修掉的是什么**（4 个包，7 处 manifest）：
+
+- `dompurify` 3.4.17 → **3.5.0**（session-ui + ui）：覆盖 `<3.4.18` 的
+  SAFE_FOR_TEMPLATES bypass（嵌套 `<form>` 让模板表达式在净化输出被重解析时重组）
+  与 `<3.5.0` 的 orphaned end tags 变体两条公告。
+- `glob` 14.0.2 → **14.0.6**（core + opencode）：`<=14.0.5` 的绝对 `ignore` 模式在
+  `root`/`cwd` 含 braces 时被静默绕过，以及 `ignore` 缺 `braceExpandMax` 上限。同
+  major 内 patch，不跨到 15。
+- `minimatch` 11.0.1 → **11.0.8**（core + opencode）：覆盖 `escape()` 输出错配与
+  `>=11.0.0,<=11.0.6` 的 `mergeRows` 二次编译时间回归两条。
+- `ws` 8.21.0 → **8.23.0**（opencode）：`<8.23.0` 的无界自动 pong 内存耗尽 DoS。
+
+**怎么证的**：`bun install` 同步 `bun.lock` 后，lockfile 解析确认 opencode 侧的
+`glasspane-harness/glob` / `ws` / `minimatch` 与 core 侧的 `@opencode-ai/core/glob`
+全部落到修复版（根 `glob@14.0.2` 是上游自身的传递依赖，不在 alert 的 manifest 清单里，
+未动）。四个目标版本均 `npm view --prefer-online` 实存。`product-surface` 6644 agreement
+/ 0 problem @0.15.20，四包 typecheck rc=0，opencode 固定点 216 pass、tui 37 pass，
+`fork-diff` 金样随批重记（依赖清单文件是 fork 自己的 manifest，不进 diff 表，四桶
+299/143/1708 不变）。取号依据：安全修复（有 CVSS 公告）→ patch。
 
 ## [0.15.19] — 2026-12-05
 

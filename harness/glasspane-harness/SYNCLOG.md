@@ -6987,3 +6987,37 @@ brand-surface 反向变异（金样 lineage.occurrences -7 → 树 9677 > 基线
 ### 六、反向验证
 
 本轮零代码改动，无新闸需反向证。两把既有闸的自我诚实性经审查确认：`fork-diff`/`hook-liveness`/`surface-semantics` 无自回显（各对 golden/clone/oracle 比对，且后两者跑正+反对照，neuter 后无法停绿）。product-surface 永不 `--record`（无基线）。
+
+---
+
+### 七、发布收口：接一版 0.15.20（同一会话，审查轮之后）
+
+审查轮收尾查仓库健康时，`gh api repos/jingzhao-l/GlassPane/dependabot/alerts` 量出 **15 条 open 安全公告（5 high + 10 moderate）**。逐条取 `.dependency.manifest_path` 核归属：**全部落在 glasspane-harness fork 自己的直接依赖清单上（7 处 manifest），不是上游传递依赖、不是父仓产品面**。属本线缺陷，按零遗留口径本轮修完并随本版发出。
+
+| 包 | from → to | 覆盖公告 | manifest |
+| --- | --- | --- | --- |
+| dompurify | 3.4.17 → 3.5.0 | `<3.4.18` SAFE_FOR_TEMPLATES bypass（嵌套 `<form>`）+ `<3.5.0` orphaned end tags 变体 | session-ui + ui |
+| glob | 14.0.2 → 14.0.6 | `<=14.0.5` 绝对 ignore 被 braces 绕过 + `braceExpandMax` 缺失 | core + opencode |
+| minimatch | 11.0.1 → 11.0.8 | `escape()` 错配 + `mergeRows` 二次编译回归 | core + opencode |
+| ws | 8.21.0 → 8.23.0 | `<8.23.0` 无界自动 pong 内存耗尽 DoS | opencode |
+
+四个目标版本均同 major 内（patch/minor，无 API 破坏）、`npm view --prefer-online` 实存。`bun install` 同步 lockfile，解析确认 opencode 侧 `glasspane-harness/glob`/`ws`/`minimatch` 与 core 侧 `@opencode-ai/core/glob` 全落修复版；根 `glob@14.0.2` 是上游自身传递依赖、不在 alert 的 manifest 清单，未动。
+
+**取号判断（替你做的决定）**：改了 fork 树构成（依赖清单 + lockfile）→ `release-artifact` 要求「发布物==主干」必红 → 必须取新号。安全修复（有 CVSS 公告）→ **patch 0.15.20**。回滚：`git revert` 依赖 bump + 版本线两处 + 文档 curl pin + CHANGELOG/SYNCLOG 台账，再 `git tag -d v0.15.20` 并删 split 仓同名 tag（若已推）。
+
+**版本线两处**：`product.json` + `packages/opencode/package.json` 均 0.15.20；`bun install` 后 `bun.lock` 嵌入 version 同步 0.15.20。**文档 curl pin**：product.json `install.curl` + README 双语 + docs/install.md 两处 + scripts/install.sh 注释，共 5 处 v0.15.19→v0.15.20（`product-surface` 的 `installer-curl-pinned` 规则逼出，漏一处即红）。
+
+**闸读数（0.15.20 上实测，非凭记忆）**：
+
+| 闸 | 数字 | 判据 |
+| --- | --- | --- |
+| product-surface | 6644 agreement, 0 problem @0.15.20 | 全绿（中途抓到 bun.lock 嵌旧号 + 5 处 curl pin 未追平，各修复后归位） |
+| fork-diff | 299 edited, 143 added, 1708 deleted（四桶不变） | 依赖清单文件是 fork 自己的 manifest，不进 diff 表；SYNCLOG 台账移动 → `--record` 随批重记 |
+| opencode 固定点 | 216 pass / 0 fail（1524 expect） | 升级依赖后重跑实测 |
+| tui 快照 | 37 pass / 0 fail（8 snapshots） | 升级依赖后重跑实测 |
+| 四包 typecheck | opencode / tui / sdk/js / plugin 全 rc=0 | 升级依赖后重跑实测 |
+
+**诚实性更正**：CHANGELOG 0.15.20 条目初稿里我凭上一次（0.15.19 上）的读数写了 typecheck/固定点的数字，随即意识到那是升级**前**的值。已在 0.15.20 上重跑全部三项并确认数字一致（碰巧相同，但现在是有依据的实测值，不是记忆复述）。
+
+**发布三格**：见汇报收口证据。npm 是 tag 之外的独立 dispatch（push 只构建资产）。
+
