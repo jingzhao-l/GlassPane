@@ -2199,7 +2199,7 @@
     {
       "file": "bun.lock",
       "upstreamHash": "7b1f4b0e90c6b7c4269e9c2ff13b893ed2200f5c",
-      "forkHash": "d86773eb85e093671022087bb073a67db4ef611f"
+      "forkHash": "e664812fbfd83105c002df11de360b5e981ab926"
     },
     {
       "file": "bunfig.toml",
@@ -2814,7 +2814,7 @@
     {
       "file": "packages/opencode/package.json",
       "upstreamHash": "3a44b8729b9f8eec7fbeffcd12fac65701327f5e",
-      "forkHash": "84a7c9b03e7d9090d3af58881486506f94ca4fc4"
+      "forkHash": "ce151aeb2e3344454d37412067ae310144a3585c"
     },
     {
       "file": "packages/opencode/script/build.ts",
@@ -3609,7 +3609,7 @@
     {
       "file": "README.md",
       "upstreamHash": "b5a4c8ddd9794e8c20bd287603bfa0c336522796",
-      "forkHash": "61e21b7034f3df112cb3122ff85ca547d027d535"
+      "forkHash": "f50c47e8d06c8dbd45e03a6f116a7368c2a16815"
     },
     {
       "file": "script/beta.ts",
@@ -3841,7 +3841,7 @@
     },
     {
       "file": "CHANGELOG.md",
-      "forkHash": "9ec7df9be9fdf5fa3d62357d17d9fc1187750d46"
+      "forkHash": "1f5beca0cbaa6bb318a806cf8970b1bcdc8a9b53"
     },
     {
       "file": "contracts/dependency-floors.json",
@@ -3877,7 +3877,7 @@
     },
     {
       "file": "docs/install.md",
-      "forkHash": "c7eba7979b5bab73b717ae00e23f4f51e3f76361"
+      "forkHash": "ff8cbe4d43e9a42d6ac464443cde6336e0b546a5"
     },
     {
       "file": "docs/kernel-integration.md",
@@ -4189,11 +4189,11 @@
     },
     {
       "file": "product.json",
-      "forkHash": "faabd08cfa910af27b6c728a54b8d465904ebd82"
+      "forkHash": "32dec18cfbd39693cb4701726723df40ff530f61"
     },
     {
       "file": "README.zh-CN.md",
-      "forkHash": "472f6f0424ab0202a3ca2edc301ae67a792ac433"
+      "forkHash": "6f12a2a7a977463ca65be325dc3164dee69da7b6"
     },
     {
       "file": "script/assert-ci-green.mjs",
@@ -4229,7 +4229,7 @@
     },
     {
       "file": "scripts/install.sh",
-      "forkHash": "48a93e87c85bfbe606ef1b22f22ddda0d247ed01"
+      "forkHash": "4d61e23ce697fc25dd4d501312aa7859a0031788"
     },
     {
       "file": "SYNCLOG.md",
