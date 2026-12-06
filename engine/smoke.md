@@ -2122,3 +2122,36 @@ updater 签名硬闸+原子 apply、install.sh 钉 tag+tag 验签）。GUI 会�
    `GlassPane.app --state-dir <临时根>` 后用 Swift AX helper 对
    `gp-nav-{permissions,evidence,projects,approvals,recipes,updates}` 逐个
    `AXUIElementPerformAction(el, kAXPressAction)` 断言 result=0。
+
+## 2026-12-07 · v1.31.20 后纯审查轮（零代码改动、不取号）
+
+被测产物＝main `eff29cec` 的 debug 构建 `engine/.build/debug`。两路审查（正确性 + 安全/UX）
+对全审查范围各零确认缺陷：正确性侧三处 `gp_*` 契约镜像逐位对齐、参数上下界与 daemon 一致、
+无「GUI 有控件而 daemon 无命令」；安全侧 unix socket（umask 0177 + chmod 0600 + 祖先目录
+逐级走查 + 符号链接叶子拒）、临时件 O_EXCL 0600、TCC 证据不落屏幕文本、错误码 remedy 可执行、
+CI 全 `uses:` SHA 钉、install/updater 校验与 GPG 指纹锚、无注入面，全部 clean。零缺陷 ⇒
+**本轮无产品面改动、版本线停在 1.31.20、不取号**（1.31.20 已 live 且与 tag/registry 一致）。
+
+1. **daemon `--permissions`（隔离 `--state-dir`，mktemp -d）**：exit 0、`verdict=granted`，
+   accessibility / input-monitoring / screen-recording 三席全 granted；developer-tools 诚实
+   `unverifiable` 并给可执行 next `<binary> --check-developer-tools`。命令自报
+   「`--permissions` reads no state，`--state-dir` root 未被咨询」，实测未写状态根。
+2. **daemon `--check-developer-tools`**：真 lldb 探测，本机返回 `verdict=denied`
+   （attach/launch 均 denied），给可执行 next（系统设置 > 开发者工具勾选该 daemon 二进制）。
+   `denied` 是实测陈述，不是「未验证」——与 `unverifiable`（这一趟没量到）区分。
+3. **面板六页 AX `kAXPressAction` 走查未做**：本轮 `glasspane-settings` 零改动，接续
+   2026-11-28 已做完的六页走查结论适用。补跑命令同上一条 2026-12-06 节第 3 点。
+4. **一条信息级加固建议（非缺陷、本轮不修）**：面板一次性重探/devtools 临时文件名用
+   秒级 epoch nonce（`SettingsModel.swift:726-774`）而非 `UUID()`。审查方实测两处利用面
+   已关死（写劫持：状态根目录隔离；代码注入：脚本体是常量、daemon 路径不插值），无可达
+   失效模式，故判为一致性加固不是缺陷。若未来动到 `SettingsModel` 临时件命名，顺手换成
+   `UUID()`（树内其余临时写入方已如此）。
+5. **一条观测（属 harness 线，非本仓产品缺陷）**：`harness-contract.yml` 的 `latest` lane
+   自 v1.18.32 后持续红（如 run `47635081290` on v1.31.20）。实测根因：上游
+   `anomalyco/opencode` 最新 release 已是 **v2.4.5**，pinned `hooksFile`
+   `packages/plugin/src/index.ts` 在 v2.x 已不存在（拆成
+   `packages/plugin/src/{tui,effect,gui,promise,…}/index.ts`）；`hook-liveness --probe`
+   诚实退 2「测不了必须红」，workflow 判决路径按 R34 归因「上游换地板 ⇒ 冻结升级」。pinned
+   `--check` lane 对 v1.18.32 本机 `--check` 绿。**裁决属 harness 线**（它有 10:30 独立任务）：
+   要么维持 v1.x pin（这条红按设计常驻，是"冻结升级"信号）、要么迁移 fork 到 v2.x（重映射
+   `hooksFile` + 重记 hook-liveness 金样，动 `harness/contracts`）。本线不得代它处置。
