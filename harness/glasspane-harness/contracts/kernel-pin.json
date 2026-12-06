@@ -1,12 +1,12 @@
 {
   "_comment": "Provenance of the iterate-kernel dependency this fork ships. Written by script/kernel-pin.mjs --record when the version is deliberately bumped; checked by --check in CI. The kernel's canonical home is iterate-skill/kernel, published as `iterate-kernel`; the vendored mirror under packages/opencode/vendor/kernel was retired with this file.",
   "package": "iterate-kernel",
-  "version": "0.1.21",
+  "version": "0.1.22",
   "resolution": {
     "from": "registry",
-    "lockKey": "iterate-kernel@0.1.21",
+    "lockKey": "iterate-kernel@0.1.22",
     "specifier": "",
-    "integrity": "sha512-56nSZCbau/5bevmOeKYm24fdgVXXwKgcclJV0vPYL5ahJ17rzA+iUdPfwh2Y3ZRrW7KSC2DiRBVBb910wrqd6g=="
+    "integrity": "sha512-0iZJoRmfq8/zHzYofKD22FGFfHHFvOa7QrKleebypgYCdE5e3lzhkGHSV/Ci80fr2YH5P7XA9vRWCWmzOlaAiw=="
   },
   "canonical": {
     "repo": "jingzhao-l/iterate-skill",
@@ -14,7 +14,7 @@
     "branch": "main",
     "npmPublish": "npm publish from the kernel/ directory of that repo"
   },
-  "recordedAt": "2026-12-04",
+  "recordedAt": "2026-12-06",
   "corpus": [
     {
       "file": "fixtures/convergence.ok-01.json",
