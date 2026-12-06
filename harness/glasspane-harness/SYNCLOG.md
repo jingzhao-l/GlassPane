@@ -6937,3 +6937,53 @@ brand-surface 反向变异（金样 lineage.occurrences -7 → 树 9677 > 基线
 ### 五、反向验证
 
 把 `projectToolPlan` 的闸改成"无条件加载"（`return { load: [...discovered], refused: [] }`），具名用例 2 条变红：`a discovered tool file is not loaded unless the operator trusted the checkout` + `the tool gate and the plugin gate share one trust decision, not two flags`；恢复即 3 pass。product-surface 永不 `--record`（无基线）。
+
+## 会话 · 2026-12-06（第四十二次）
+
+### 一、本轮性质
+
+**纯审查轮，零代码改动，不取号。** 两个审查子代理（正确性 + 供应链）各出发现；主代理逐条对代码复核后，正确性侧 2 条 P2 均判**维持现状**（1 条误报、1 条按设计），供应链侧零 P0/P1。当前发布态 `0.15.19` 三格齐，无需新号。
+
+### 二、上一轮遗留核查
+
+| 遗留项 | 判据 | 结论 |
+| --- | --- | --- |
+| `gp-harness-orphan-20261010` | 本地/远端分支均无引用；`verify-published.ts:369` 已读 installed manifest（`the installed package's os/cpu/version gates match the product's platform block`） | 已落地 |
+| `gp-harness-sc5-fork-20261020` | 分支无引用；`providers.ts`（`registerProvider` 契约注册）+ `registry-readiness.ts` 在 main | 已落地 |
+| 11-05 交接的 README license 锚点 | README 已是 `## License and attribution` / `#license-and-attribution`；父仓 `DEFERRED_FINDINGS = []` 已清空 | 已落地 |
+| 两远端游离分支 | `git for-each-ref refs/heads`=仅 main；worktree=仅主树；origin 仅 `origin/main`；split 仓 `ls-remote --heads`=main + 一条 dependabot | 历轮清理已生效 |
+
+### 三、审查发现与处置
+
+- **P2#1（误报）`glasspane-compaction.ts:381` 死分支**：审查称 zero-planned 分支里 `plan.plan` 按构造必真、`: line` 后侧恒不可达。复核**否证**：进入 line 371 的条件只要求 `planned.length===0 && recorded` 非空，`plan` 可以是默认的 `{ok:true, plan:null}`（无 plan file 但 host 附了 plannedDimensions，或两者皆空但 recorded 有值）。测试 line 670 `a decision recorded against a dimension nobody planned is surfaced` 正走 `: line` 侧并断言 `0/0 dimensions verified, 1 unplanned (concurrency), 1 decision`——两侧皆可达、皆被具名用例覆盖。不改。
+- **P2#2（按设计）daemon 单连接 + registry `concurrency:"unbounded"`**：审查称两个 `gp_*` 并发会抢 daemon 唯一 slot、败者拿 "slot taken retry"。复核**维持现状**：`daemon.ts:383-405` 已对 slot-taken 给出可操作 remedy（`another client may hold the daemon's single connection slot; … retry ${method} once it is free`），现有测试 line 685 `a daemon holding its single connection slot is unreachable, not capability-unavailable` 钉住该行为。客户端串行化会**掩盖**这个边界（把"引擎忙"降级成"永远等得到"）而非修复它，且违反 FORK.md「判定性验证逻辑 100% 留在 Swift」——排不排队是引擎侧的调度事实。不改。
+- **供应链（零 P0/P1，P2/Info 均知情设计）**：registry 在四条 npm 读写路径显式 pin `registry.npmjs.org`（postinstall/publish/install.sh/verify-published，`product-surface` 反漂移）；GPG+SHA256 失败真 `exit 1`（缺 `.asc` / GOODSIG 指纹不符 / fetch 非 404 三态分开）；release lane draft→public 前用 installer 同一把钥匙 `gpg --verify` 往返；checksum 用 build 期 artifact hash 反锚防 `--clobber`。残余：setup-bun 的 bun 二进制无 sha256 校验（信任 oven-sh release CDN，注释已诚实标注"swapping that asset is outside this repository's trust root"）、oidc-probe stage 需人工 reject（物理边界）、install.sh 的 `GLASSPANE_HARNESS_NPM/_REGISTRY` env 覆盖是文档化 mirror 支持。均维持现状。
+
+### 四、本轮闸结果
+
+| 闸 | 数字 | 判据 |
+| --- | --- | --- |
+| fork-diff | 4625/6775 identical, 299 edited, 143 added, 1708 deleted | `--check`；全绿，与金样一致 |
+| tool-surface | 面 A 21.24%｜面 B 23.76%（无增长） | `--check`；交叉检查已花费，LOC 棘轮守 |
+| surface-semantics | 0 hits / 23 files；正对照 3/3 | 全绿 |
+| brand-surface | 血缘 9710 / 基线 9710，覆盖 3358 files；0 hit；正对照 8/8 | 全绿 |
+| product-surface | 6644 agreement(s), 0 problem(s) @0.15.19 | 全绿 |
+| hook-liveness | 21 hooks vs v1.18.32, no drift；bound 2/2 | 全绿 |
+| kernel-pin | installed 0.1.21 == probe latest, 26 contracts sha256 ok | 全绿，无漂移 |
+| fork 测试（opencode） | 固定点 4 文件 216 pass / 0 fail（1524 expect） | 全绿 |
+| fork 测试（tui） | 37 pass / 0 fail（8 snapshots, 259 expect） | 全绿 |
+| typecheck | opencode / tui / sdk/js / plugin 全 rc=0 | 全绿 |
+| kernel-conformance | 16 fixture(s) 通过 golden | 全绿 |
+| publish --dry-run | glasspane-harness@0.15.19 pack 干净（Shasum `24a08020…`） | 全绿 |
+| check-workflows | self-test 48 cases（28 变异全中）；主闸 5 workflow 干净 | 全绿 |
+| check-doc-links | 32 文档 / 275 内链 / 46 外链 / 521 表格，rc=0 | 全绿 |
+| release-artifact | split-main == trunk `ea69d6c6…`；artifact v0.15.19 仅落后 55 行台账（命名豁免） | 全绿 |
+
+### 五、发布态与清理
+
+- 发布态：`0.15.19` 三格齐（tag=v0.15.19，Release draft=false 6 资产，registry 三包 wrapper/arm64/x64 均 `npm view --prefer-online` == 0.15.19）。本轮零改动不取号。
+- 清理：主仓本地分支 1（main）、worktree 1（主树）；origin 分支 1（main）；split 仓 heads=main + 1 条 dependabot（非本轮产物，不删）。无游离 `gp-harness-*`/`split/*`/`harness/daily-*` 残留。
+
+### 六、反向验证
+
+本轮零代码改动，无新闸需反向证。两把既有闸的自我诚实性经审查确认：`fork-diff`/`hook-liveness`/`surface-semantics` 无自回显（各对 golden/clone/oracle 比对，且后两者跑正+反对照，neuter 后无法停绿）。product-surface 永不 `--record`（无基线）。
