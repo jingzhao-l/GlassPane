@@ -2199,7 +2199,7 @@
     {
       "file": "bun.lock",
       "upstreamHash": "7b1f4b0e90c6b7c4269e9c2ff13b893ed2200f5c",
-      "forkHash": "a4e534ead2dd28a0959b08d8adca9b3694711e7d"
+      "forkHash": "b4cc6b15a8046e411b00e9b8e0be11547248ebea"
     },
     {
       "file": "bunfig.toml",
@@ -2219,7 +2219,7 @@
     {
       "file": "package.json",
       "upstreamHash": "a3f9544410da3e258778f7968641ed0bbbd6d442",
-      "forkHash": "05b7464882c260a5486f03ee0e6514e94ec00e12"
+      "forkHash": "f0740a74d2e97a2f24516620e73def21bf468cf1"
     },
     {
       "file": "packages/app/package.json",
@@ -2654,7 +2654,7 @@
     {
       "file": "packages/core/package.json",
       "upstreamHash": "ad0fe5b6480ba29e21e102b1132e97d54f1b8b52",
-      "forkHash": "cd9153a7e8c81d4203dda4f784a149eea7339050"
+      "forkHash": "c7c40b6559b31b433404453facfacb48ab07e9c4"
     },
     {
       "file": "packages/core/src/config.ts",
@@ -2814,7 +2814,7 @@
     {
       "file": "packages/opencode/package.json",
       "upstreamHash": "3a44b8729b9f8eec7fbeffcd12fac65701327f5e",
-      "forkHash": "7d9d0a0c3ed1f5df7f89cd335063a2d698c42f4e"
+      "forkHash": "721b29cc0904139ade9c88fde1c3faa28e91cbb2"
     },
     {
       "file": "packages/opencode/script/build.ts",
