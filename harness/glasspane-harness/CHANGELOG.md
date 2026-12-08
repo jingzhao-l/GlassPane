@@ -20,7 +20,7 @@ contract does not).
 
 2. **三处 cannot-measure 路径泄漏临时前缀**（同文件）：`notServed`、安装步非产物失败、坏 `GLASSPANE_VERIFY_LISTENING_POLLS` 三条路径原本内联 `process.exit(2)`——`process.exit` 不展开栈，文件底部那个删临时目录的 `try/finally` 永不运行，于是**两条路径各漏一个装着完整包的临时目录**（笔记本上无害，CI runner 上是真残留）。收成单一 `exitCannotMeasure(code)` 助手改为**抛** `CannotMeasure`：抛出经内层 `finally`（删前缀）展开后再由外层 `catch` 把哨兵翻译成退出码，删前缀先于退出发生。判据是"内层 try 内零处裸 `process.exit(数字)`"（独立复核确认：三处全走助手，其余 `process.exit` 均在 try 之前或之后）。固定点＝同一测试文件新条 "every cannot-measure exit cleans up the throwaway prefix"，断言助手函数体只有 throw、类→清理→catch 源序、三处调用点。
 
-**闸读数**：`product-surface` 6644 一致 / 0 问题；`tool-surface` 面 B +20（14591→14611，本修复新增行，同批 `--record`）；opencode 固定点 216 pass、registry-readiness 26 pass、TUI snapshot 37 pass；四包 typecheck rc=0；`installer-selftest`（bash）208/0；`kernel-pin --check` + `kernel-conformance` 16 fixtures 全绿。
+**闸读数**：`product-surface` 6644 一致 / 0 问题；`tool-surface` 面 B +20（14591→14611，本修复新增行，同批 `--record`）；glasspane-harness 固定点 216 pass、registry-readiness 26 pass、TUI snapshot 37 pass；四包 typecheck rc=0；`installer-selftest`（bash）208/0；`kernel-pin --check` + `kernel-conformance` 16 fixtures 全绿。
 
 ## [0.15.23] — 2026-12-06
 

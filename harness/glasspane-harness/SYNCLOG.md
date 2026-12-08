@@ -3,6 +3,60 @@
 一次同步一条，倒序。每条必须给出：**改动面数字**（`fork-diff` 输出）、**跑了哪些闸、结果如何**、**没跑的部分照实写没跑**。
 
 
+## 2026-12-08 · patch 0.15.24 —— 收口 verify-published 两个真缺陷（上一轮中断的未提交活）
+
+### 〇、本轮性质
+
+**不是纯审查轮**：开工时树上挂着 12-07 会话中断留下的两笔未提交改动（`packages/opencode/script/verify-published.ts` + `packages/opencode/test/script/registry-readiness.test.ts`），无进程持有、无对应分支、SYNCLOG 与提交日志均无记录——按零遗留纪律这是本轮要收口的活，不是输入。
+
+### 一、改动面数字（fork-diff 输出）
+
+`4625 identical / 299 edited / 143 added / 1708 deleted` —— 四桶计数与 0.15.21/0.15.23 一致，**零形状漂移**；仅 `verify-published.ts`（462d9252→4579c11b）与 `registry-readiness.test.ts`（1cdef4a9→1f07fb8c）两个 added 文件的内容哈希移动。
+
+`tool-surface` 面 B **14591 → 14611 LOC（+20）**，即本修复新增的恒真断言替换 + `CannotMeasure` 助手；面 A 13046 不变。两面本就在 10% 文档限外（既有事实，crossing check 已花掉），+20 与代码同批 `--record`。测试文件按口径排除、不计入面 B。
+
+### 二、修了什么 / 怎么证的
+
+1. **恒真断言**：`verify-published.ts` 那句 "the registry can read this published version" 原判 `readiness.attempts >= 1`——每次 look 先自增计数器再返回，`ok` 路径恒真、永远红不了＝没闸。改为 `readiness.seen === version`（registry 实答版本对不对得上本 tag 名义的版本，即 readiness 契约的 EXACTNESS）。反证方向真实：若 `waitForRegistryVersion` 哪天不再强制精确匹配、带副本 `answeredInstead` 返回 `ok`，这一行拦住它。
+2. **三处 cannot-measure 泄漏临时前缀**：`notServed` / 安装步非产物失败 / 坏 `GLASSPANE_VERIFY_LISTENING_POLLS` 原本内联 `process.exit(2)`，不展开栈，文件底部删临时目录的 `try/finally` 永不运行 ⇒ 两条路径各漏一个装着完整包的临时目录。收成 `exitCannotMeasure(code)` 助手改**抛** `CannotMeasure`：抛出经内层 `finally`（删前缀）展开后再由外层 `catch` 翻译成退出码。判据＝内层 try 内零处裸 `process.exit(数字)`（独立复核确认：三处全走助手，其余 `process.exit` 均在 try 之前/之后）。
+
+固定点：`test/script/registry-readiness.test.ts` 两条（恒真断言的替换 + cannot-measure 前缀清理）。两路审查（bugbot 同类代理 + security 同类代理）均确认修复正确完整、无新增 P0/P1；security 的 supply-chain 发现全为文档化残留风险（npm 通道签名缺口已在代码披露 + 由 `verify-published` 的 provenance attestation 补偿），无新增代码缺陷。
+
+### 三、跑了哪些闸 / 结果
+
+- `fork-diff --check`：四桶不变，divergence matches recorded surface（重记后绿）
+- `tool-surface --check`：面 B +20 同批 `--record`（重记后 rc=0）；面 A/B 棘轮守
+- `surface-semantics --check`：0 hit / 3 规则
+- `brand-surface --check`：血缘 **9716 未增**（本轮 CHANGELOG 首版把 "opencode 固定点" 写成 bare `opencode`，血缘 +1→9717，改为产品名 `glasspane-harness` 后回 9716）、26+2 产品文件+1323 源文件 0 hit
+- `product-surface --check`：**6644 一致 / 0 问题**（先抓到 `bun.lock` 内嵌旧号 0.15.23，按 remedy 在 fork 目录 `bun install` 重写 lock 后回绿）
+- `hook-liveness --check`：21 hooks 无漂移，bound 2/2
+- `kernel-pin --check`：iterate-kernel@0.1.22 + lock integrity + 26 契约文件 sha256 对；`--probe` 0.1.22 即 latest（无漂移）
+- `kernel-conformance`：16 fixtures 全对
+- opencode 固定点 **216 pass / 0 fail**；registry-readiness **26 pass / 0 fail**；TUI snapshot **37 pass / 0 fail**
+- 四包 typecheck（opencode/tui/sdk-js/plugin）**全 rc=0**
+- `installer-selftest`（**bash**）**208 / 0 FAIL**
+- `publish.ts --dry-run`：干净 pack，wrapper 0.15.24
+- 父仓 `check-workflows --self-test` 48 cases、`check-workflows` 5 files clean、`check-doc-links` 275 内链 0 死链
+- `fetch-lane-selftest` rc=0
+- `release-artifact --check`：取号前按构造红两条（artifact v0.15.24 未发 + split-main 是 trunk 祖先的正当差异），取号后应转绿
+
+### 四、未跑 / 未观测
+
+- `verify-published.ts <X.Y.Z>` 端到端真跑：需 npm 已发布 0.15.24 且 registry 读副本追上，属发布链后续步骤，本轮在 publish 之后跑（见收口证据）。
+- installer-selftest 用 `sh` 跑会红 19 条——bash POSIX 模式下"前缀赋值 + 函数调用"泄漏 `SCENARIO_ALLOW_UNVERIFIED`。**必须用 `bash` 跑**（shebang 已是 bash），本轮首次误用 `sh` 后按 `harness/README.md:335` 既有记录纠正。
+- 真 GNU tar runner 上的 fetch-lane-selftest 未观测（本机 BSD tar）。
+
+### 五、本轮替用户做的决定 → 依据 → 回滚
+
+1. **取 patch 号 0.15.24**（依据：改的是发布验证工具内部，产品形状零变动 ⇒ pre-1.0 patch；改动全在 fork 子树内 ⇒ 必须取号让 release-artifact「发布物==主干」重新成立）。回滚：`git revert 81c69a1a 9d21f668 c30ba1b7`（金样/版本/代码三笔），已推远端则按 `--force-with-lease` 显式 SHA 覆盖。
+2. **把树上的未提交修复判定为本轮待办并收口**，而非当作"别人正在飞的批次"保持原状（依据：无进程持有、无对应分支、无 SYNCLOG/提交记录、mtime=12-07 11:27，是停滞残留而非在飞批次）。回滚：无（不并回才是遗留）。
+3. **brand-surface 血缘 +1 选择改文案而非 `--record`**（依据：+1 来自本轮自己写的台账 prose 里的 bare "opencode"，不是新品牌面；按既有先例"只许减不许增"，改产品名回 9716）。回滚：无（改文案即零成本）。
+
+### 六、发布归属
+
+三笔 `[gp]` 提交（代码 `c30ba1b7` / 版本 `9d21f668` / 金样 `81c69a1a`）全部落在 fork 子树内 ⇒ 随 0.15.24 取号发出：subtree split → 推 split main → tag → Release 资产 → npm 三包 → verify-published 端到端。
+
+
 ## 2026-12-05 · 纯审查轮 + 接手 0.15.19 发布收尾（零产品代码改动、不取号）
 
 ### 〇、本轮性质
