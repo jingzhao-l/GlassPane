@@ -2155,3 +2155,31 @@ CI 全 `uses:` SHA 钉、install/updater 校验与 GPG 指纹锚、无注入面�
    `--check` lane 对 v1.18.32 本机 `--check` 绿。**裁决属 harness 线**（它有 10:30 独立任务）：
    要么维持 v1.x pin（这条红按设计常驻，是"冻结升级"信号）、要么迁移 fork 到 v2.x（重映射
    `hooksFile` + 重记 hook-liveness 金样，动 `harness/contracts`）。本线不得代它处置。
+
+## 2026-12-08 · v1.31.21 取号轮真机核对
+
+被测产物＝main `e8b04c09`（tag v1.31.21）。本轮发版＝1.31.21（patch）：修一条正确性 P1
+（project 写盘侧 bundleId 无长度闸）+ 面 A/B 基线补记 engine 净增 23 行。三处镜像（kernel
+schema / daemon / mcp-shell）与 tag/Release/registry 两包全对齐 1.31.21。
+
+1. **MCP `initialize` 端到端（发布物，干净前缀）**：树内 `npm pack` 装进
+   `/var/tmp/.../e2e/prefix`，stdin 打一条 `initialize` ⇒ 回包 `serverInfo.name=glasspane-mcp`、
+   `serverInfo.version=1.31.21`、stderr 0 行。**这条实测先抓到一次本机假象**：升版前编译的
+   debug `dist`（mtime 早于 set-version 提交 08:12）回 `1.31.20`，强制干净重建后归正——
+   归档内的 `mcp-shell/dist/index.js` 是 CI 从干净树 build 的产物，逐字 `1.31.21`，说明这条
+   假象只在本机陈旧 debug 树、**不在发布物**。
+2. **daemon `--permissions`（隔离 `--state-dir`）**：exit 0、`verdict=granted`，
+   accessibility / input-monitoring / screen-recording 三席 granted；developer-tools 诚实
+   `unverifiable` 并给 next `<binary> --check-developer-tools`。`--state-dir` root 未被咨询、
+   未写（`--permissions` 只读）。
+3. **daemon `--check-developer-tools`**：实测 `verdict=denied`，next 指系统设置 > 开发者工具
+   勾选该二进制。`denied` 是实测陈述，与 `unverifiable`（这一趟没量到）区分。
+4. **信号闸（重建后二进制）**：SIGTERM / SIGINT 均自行退出（码 0）且 socket 文件被 unlink，
+   三次起停各自跑在本脚本点名、daemon 自建并收紧的状态根里。
+5. **面板六页 AX `kAXPressAction` 走查未做**：本轮 `glasspane-settings` 零改动（`git diff
+   v1.31.20..HEAD` 该目录为空），接续 2026-11-28 已做完的六页走查结论适用。补跑命令同
+   2026-12-06 节第 3 点。
+6. **一条归因记录（非缺陷）**：`tool-surface` 的 engine 分母随本轮 P1 修复 33780→33803
+   （+23），CI harness-rulers lane 转红一次；在隔离干净 worktree `--record` 重记基线
+   （fork B 恒 14591、mcpShell A 恒 13046 未洗进并行会话未提交的 verify-published.ts），
+   CI 复跑十 lane 全绿。这是 spec 授权的唯一 `--record` 情形（engine 有意功能增长）。
