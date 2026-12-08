@@ -8,7 +8,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); the product 
 semantic versioning starting at `0.1.0` (pre-1.0: the surface may still move, the evidence
 contract does not).
 
-<!-- [Unreleased] 保留注释行，本轮归入 [0.15.23] -->
+<!-- [Unreleased] 保留注释行，本轮归入 [0.15.24] -->
+
+## [0.15.24] — 2026-12-08
+
+> **取 patch**：修复发布验证工具 `verify-published` 的两个真缺陷，产品形状（状态文件字段、退出码集合、CLI 参数、npm 包 `bin` 声明）一条没碰。改动全部落在 fork 子树内 ⇒ 必须取新号让 `release-artifact` 的「已发布 tag 树 == 主干子树」等式重新成立。
+
+**修了什么 / 怎么证的**：
+
+1. **恒真断言**（`packages/opencode/script/verify-published.ts`）：那句 "the registry can read this published version" 原判 `readiness.attempts >= 1`——每次 look 都先自增计数器再返回，在 `ok` 路径上恒为真，**永远红不了**，等于没闸。改为 `readiness.seen === version`：比的是 registry 实际答的版本对不对得上这个 tag 名义的版本，正是 readiness 契约承诺的 EXACTNESS。反证方向真实存在：若 `waitForRegistryVersion` 哪天不再强制精确匹配、带着副本的 `answeredInstead` 返回 `ok`，这一行就是拦住它的闸。固定点＝`test/script/registry-readiness.test.ts`（断言脚本含 `readiness.seen === version`、不含 `readiness.attempts >= 1`、refuse 分支仍由 `if (!readiness.ok)` 守着相等性那一半）。
+
+2. **三处 cannot-measure 路径泄漏临时前缀**（同文件）：`notServed`、安装步非产物失败、坏 `GLASSPANE_VERIFY_LISTENING_POLLS` 三条路径原本内联 `process.exit(2)`——`process.exit` 不展开栈，文件底部那个删临时目录的 `try/finally` 永不运行，于是**两条路径各漏一个装着完整包的临时目录**（笔记本上无害，CI runner 上是真残留）。收成单一 `exitCannotMeasure(code)` 助手改为**抛** `CannotMeasure`：抛出经内层 `finally`（删前缀）展开后再由外层 `catch` 把哨兵翻译成退出码，删前缀先于退出发生。判据是"内层 try 内零处裸 `process.exit(数字)`"（独立复核确认：三处全走助手，其余 `process.exit` 均在 try 之前或之后）。固定点＝同一测试文件新条 "every cannot-measure exit cleans up the throwaway prefix"，断言助手函数体只有 throw、类→清理→catch 源序、三处调用点。
+
+**闸读数**：`product-surface` 6644 一致 / 0 问题；`tool-surface` 面 B +20（14591→14611，本修复新增行，同批 `--record`）；opencode 固定点 216 pass、registry-readiness 26 pass、TUI snapshot 37 pass；四包 typecheck rc=0；`installer-selftest`（bash）208/0；`kernel-pin --check` + `kernel-conformance` 16 fixtures 全绿。
 
 ## [0.15.23] — 2026-12-06
 
