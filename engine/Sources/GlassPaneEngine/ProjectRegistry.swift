@@ -221,6 +221,14 @@ public final class ProjectRegistry {
                 message: "exactly one of bundleId or pid is required"
             )
         }
+        if let bundleId {
+            guard ParamValidation.length(bundleId) <= ProjectEntry.maxBundleIdLength else {
+                throw GPError(
+                    code: .badParams,
+                    message: "bundleId exceeds \(ProjectEntry.maxBundleIdLength) characters (measured in UTF-16 code units, the same ceiling `attach` reads it back with and `mcp-shell`'s BUNDLE_ID_MAX_LENGTH publishes; this value is \(ParamValidation.length(bundleId)))"
+                )
+            }
+        }
         let entry = ProjectEntry(
             projectId: OperationID.generateProjectLive(),
             displayName: displayName,
@@ -276,7 +284,15 @@ public final class ProjectRegistry {
             }
             projects[index].displayName = displayName
         }
-        if let bundleId { projects[index].bundleId = bundleId }
+        if let bundleId {
+            guard ParamValidation.length(bundleId) <= ProjectEntry.maxBundleIdLength else {
+                throw GPError(
+                    code: .badParams,
+                    message: "bundleId exceeds \(ProjectEntry.maxBundleIdLength) characters (measured in UTF-16 code units, the same ceiling `attach` reads it back with and `mcp-shell`'s BUNDLE_ID_MAX_LENGTH publishes; this value is \(ParamValidation.length(bundleId)))"
+                )
+            }
+            projects[index].bundleId = bundleId
+        }
         if let pid { projects[index].pid = pid }
         if let recipeConfigPath { projects[index].recipeConfigPath = recipeConfigPath }
         if let calibrationAssetsPath { projects[index].calibrationAssetsPath = calibrationAssetsPath }

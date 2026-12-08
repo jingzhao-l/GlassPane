@@ -138,6 +138,59 @@ final class ProjectRegistryTests: XCTestCase {
         }
     }
 
+    // MARK: - bundleId 写盘侧长度闸（本轮修的缺陷）
+
+    /// 写盘侧的第二道闸：`gp_project_set` 能存下的 bundleId 必须也是 `attach`
+    /// 收得下的。从前 `create`/`update` 对 bundleId 不设界，只有壳那侧的 512 在守；
+    /// 守卫若被放宽，daemon 写盘时不会红，等 `attach` 才用 512 拒——存得下、永拒。
+    func testCreateRejectsOverlongBundleId() throws {
+        let path = tempFilePath()
+        defer { try? FileManager.default.removeItem(atPath: path) }
+
+        let registry = ProjectRegistry(filePath: path)
+        // UTF-16 code units 是计数单位（`ParamValidation.length`），512 个 ASCII 字符正好越界一。
+        let overlong = String(repeating: "a", count: ProjectEntry.maxBundleIdLength + 1)
+        XCTAssertThrowsError(try registry.create(displayName: "X", bundleId: overlong, now: { self.testDate })) { error in
+            let gpError = error as! GPError
+            XCTAssertEqual(gpError.code, .badParams)
+            XCTAssertTrue(gpError.message.contains("bundleId exceeds"), "拒绝要说清是 bundleId 越界，实际：\(gpError.message)")
+        }
+        // 拒了就不许落盘成一条记录。
+        XCTAssertEqual(registry.count, 0)
+    }
+
+    /// 正好在界上（512 个码元）要收下——证明这条闸卡的是越界、不是长度本身。
+    func testCreateAcceptsBundleIdAtCeiling() throws {
+        let path = tempFilePath()
+        defer { try? FileManager.default.removeItem(atPath: path) }
+
+        let registry = ProjectRegistry(filePath: path)
+        let atCeiling = String(repeating: "a", count: ProjectEntry.maxBundleIdLength)
+        let entry = try registry.create(displayName: "X", bundleId: atCeiling, now: { self.testDate })
+        XCTAssertEqual(entry.bundleId, atCeiling)
+        XCTAssertEqual(registry.count, 1)
+    }
+
+    /// update 路径同样要设界：从前那一处 `if let bundleId { projects[index].bundleId = bundleId }`
+    /// 无任何校验，能把一份合法注册改成 attach 永拒的。
+    func testUpdateRejectsOverlongBundleId() throws {
+        let path = tempFilePath()
+        defer { try? FileManager.default.removeItem(atPath: path) }
+
+        let registry = ProjectRegistry(filePath: path)
+        let entry = try registry.create(displayName: "Old", bundleId: "com.a", now: { self.testDate })
+        XCTAssertEqual(registry.count, 1)
+
+        let overlong = String(repeating: "a", count: ProjectEntry.maxBundleIdLength + 1)
+        XCTAssertThrowsError(try registry.update(projectId: entry.projectId, bundleId: overlong)) { error in
+            let gpError = error as! GPError
+            XCTAssertEqual(gpError.code, .badParams)
+            XCTAssertTrue(gpError.message.contains("bundleId exceeds"), "拒绝要说清是 bundleId 越界，实际：\(gpError.message)")
+        }
+        // 拒了不许改写盘上那条：bundleId 仍是原值。
+        XCTAssertEqual(registry.get(entry.projectId)?.bundleId, "com.a")
+    }
+
     // MARK: - Persistence roundtrip
 
     func testPersistenceRoundtrip() throws {
