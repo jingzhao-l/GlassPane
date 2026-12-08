@@ -3,6 +3,38 @@
 本文件记录 GlassPane 的值得注意的变更。格式遵循 Keep a Changelog，版本号遵循 Semantic Versioning，条目按时间倒序。
 
 
+## [1.31.21] — 2026-12-08
+
+**版本判断：patch。** 四条判据一条没碰：`projects.json` 的字段集合没动（新增的
+`maxBundleIdLength` 是 `ProjectEntry` 的 static 代码常量，不是状态文件字段）、错误码只用已有的
+`.badParams`（退出码集合没动）、CLI 参数没动、npm 包 `bin` 声明没动。本版在 daemon 写盘侧补一道
+已有契约的对照闸，不改产品形状。
+
+- **修的缺陷（正确性审查 P1 · project 写盘侧 bundleId 无长度闸）**：`ProjectRegistry` 的
+  `create()` / `update()` 对 `bundleId` 不做任何长度校验（只有 `displayName` 走 A12 的 UTF-16 闸）。
+  三处镜像里两处有界：`attach` 读侧 `Dispatcher.handleAttach` 用
+  `ParamValidation.optString(maxLength: 512)` 判，壳写盘侧 `project-registry.ts` 用
+  `BUNDLE_ID_MAX_LENGTH = 512` 判——唯独 daemon 写盘侧无界。于是 `gp_project_set` 能把一个
+  `attach` 永远拒收的 `bundleId` 存进 `projects.json`：壳那侧的 512 若被放宽，没有任何 daemon
+  对照闸会红，等 `attach` 才用 512 拒——正是 `tools.ts` 自己记过的 "attachable and permanently
+  unregisterable" 形状在写盘侧的镜像。**修法**：`ProjectEntry` 新增 `maxBundleIdLength = 512`
+  （与 `attach` / 壳同一个界、同一计数单位 `ParamValidation.length` 的 UTF-16 码元），在
+  `create()` 与 `update()` 两处写盘前各加一道守卫，越界回 `.badParams` 并在拒绝文案里点名
+  `bundleId exceeds ...`（单位与 `attach` / 壳的口径一并写清）。
+- **回归闸**：`ProjectRegistryTests` 新增三条——create 越界拒、create 恰在界上（512 码元）收、
+  update 越界拒且不改写盘上原值。反向变异（移除 `update()` 校验）时
+  `testUpdateRejectsOverlongBundleId` 具名变红两处断言（未抛 + 盘上 `bundleId` 被改写），修复
+  核回后复绿。引擎 1625 tests / 6 skipped / 0 failures（该套件 21 → 24 条）。
+
+**同轮审查另两条判定为按设计、不修（留痕）**：① engine 主 socket 无 peer uid 校验——
+`SECURITY.md` §2.2 / §6 成文的信任模型（0600 + 0700 目录，同用户即全权，挡的是其他账户）；
+② `hello` 自报的 `evidencePersistenceError` / `contamination` 两键无读者——`EngineCore` A-12
+注释记录的设计现状，同一事实另有 agent 可达出口（act 响应的 `evidencePersisted` /
+`humanInputEvents`）。
+
+**本版不含 `[Unreleased]`**（开工时该段为空）。
+
+
 ## [1.31.20] — 2026-12-06
 
 **版本判断：patch。** 四条判据一条没碰：状态文件字段没动、退出码集合没动、CLI 参数没动、
