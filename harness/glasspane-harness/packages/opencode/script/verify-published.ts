@@ -140,6 +140,18 @@ async function assertProvenance() {
 
 const prefix = givenPrefix === undefined ? mkdtempSync(path.join(tmpdir(), "gp-verify-")) : path.resolve(givenPrefix)
 const ownPrefix = givenPrefix === undefined
+// Every "cannot measure" exit goes through here rather than calling `process.exit` inline, so that
+// there is exactly one place that has to remember to remove the throwaway prefix. A bare
+// `process.exit` terminates without unwinding, so the try/finally at the bottom of this file — the
+// one that removes the temp prefix — never runs for it, and two of these paths used to leak a
+// directory holding a fully installed package (harmless on a laptop, a real residue on a CI runner).
+// Declared with `function` (not a const arrow) so TypeScript treats a call to it as an
+// unreachable endpoint — that is what lets `notServed` keep its `never` return type.
+class CannotMeasure extends Error {}
+function exitCannotMeasure(code: number): never {
+  throw Object.assign(new CannotMeasure("cannot measure"), { code })
+}
+try {
 try {
   if (ownPrefix) {
     // The registry is named explicitly: "the registry I happen to be pointed at serves
@@ -197,8 +209,7 @@ try {
         `verify-published: ${unobserved.length} check(s) could not be observed — NOTHING is concluded about the artifact, and this is not a pass`,
       )
       console.error("  the install was NOT attempted, so no claim is made about the bytes; re-run once the registry catches up")
-      if (ownPrefix) rmSync(prefix, { recursive: true, force: true })
-      process.exit(2)
+      exitCannotMeasure(2)
     }
 
     const readiness = await serveWait(product.name, version)
@@ -211,14 +222,16 @@ try {
     // The observation is named whether or not it had to wait. Printing only
     // `ok npm install of the published package` left no record in a green log that the registry
     // was read first at all — and "it installed" is a different claim from "this registry could
-    // serve this version", which is the whole reason the wait exists. `waitForRegistryVersion`
-    // only returns `ok` when the answer IS this version, so the branch above has already refused
-    // everything else; the predicate below therefore asserts a DISTINCT fact — that a look
-    // actually happened (attempts ≥ 1) — rather than re-comparing `seen === version`, which past
-    // this guard could never be false and so proved nothing.
+    // serve this version", which is the whole reason the wait exists. The predicate is the
+    // EXACTNESS the readiness contract promises, not a restatement of the `!ok` guard above it:
+    // `readiness.attempts >= 1` was always true on this path (every look increments the counter
+    // before it can return), so the check could never go red and proved nothing. Comparing the
+    // answer the registry actually gave against the version this tag names does have a red
+    // direction — if `waitForRegistryVersion` ever stopped enforcing an exact match (returning
+    // `ok` on a replica's `answeredInstead`), this line is what would catch it.
     check(
       "the registry can read this published version",
-      readiness.attempts >= 1,
+      readiness.seen === version,
       `${product.name}@${readiness.seen} answered after ${readiness.attempts} look(s), ${Math.round(readiness.waitedMs / 1000)}s of waiting, from ${registry}`,
     )
 
@@ -304,7 +317,7 @@ try {
         `exit ${install.exitCode} for a reason that is not about the artifact (${tail}). This run established NOTHING about ${version}; re-run once the host and the registry are reachable — the release is neither confirmed nor refused.`,
       )
       console.error(`verify-published: cannot measure — the install step could not be attempted. ${failures.length} check(s) passed, ${unobserved.length + 1} unobserved.`)
-      process.exit(2)
+      exitCannotMeasure(2)
     }
     check("npm install of the published package", true)
   } else {
@@ -503,7 +516,7 @@ try {
       const listeningCap = Number(process.env.GLASSPANE_VERIFY_LISTENING_POLLS ?? 1800) // 900s
       if (!Number.isFinite(listeningCap) || listeningCap < 1) {
         console.error(`verify-published: GLASSPANE_VERIFY_LISTENING_POLLS=${process.env.GLASSPANE_VERIFY_LISTENING_POLLS} is not a poll count`)
-        process.exit(2)
+        exitCannotMeasure(2)
       }
       let listening = false
       for (let i = 0; i < listeningCap && !(listening = logged.join("").includes("listening on")); i++) {
@@ -556,6 +569,13 @@ try {
   }
 } finally {
   if (ownPrefix) rmSync(prefix, { recursive: true, force: true })
+}
+} catch (error) {
+  // The throw unwound through the finally above, so the throwaway prefix is already gone — that is
+  // the whole reason these paths throw instead of calling `process.exit`. Here we only translate the
+  // sentinel into the exit code it asked for.
+  if (error instanceof CannotMeasure) process.exit((error as CannotMeasure & { code: number }).code)
+  throw error
 }
 
 if (failures.length > 0) {

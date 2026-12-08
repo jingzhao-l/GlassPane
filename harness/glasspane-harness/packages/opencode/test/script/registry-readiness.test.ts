@@ -213,13 +213,60 @@ describe("the release lane says what it observed", () => {
   })
 
   test("a registry answering with a different version is a failure, not a pass", () => {
-    // `waitForRegistryVersion` only returns `ok` when the served version IS the one asked for, so
-    // the refuse branch above this check already carries the equality — re-asserting it in the
-    // green path would be a comparison that can never be false and so proves nothing. The
-    // predicate here asserts the DISTINCT fact the green line owns: at least one look happened.
-    expect(script).toContain("readiness.attempts >= 1")
-    // And the equality still lives in the refuse branch, where it decides pass-vs-refuse.
+    // The predicate the green path asserts used to be `readiness.attempts >= 1`, which is a
+    // tautology: every look increments the counter before the wait can return, so on the `ok`
+    // path it could never be false and the check proved nothing. The line now compares what the
+    // registry actually answered against the version this tag names — the EXACTNESS the readiness
+    // contract promises. That has a real red direction: if `waitForRegistryVersion` ever stopped
+    // enforcing an exact match and returned `ok` carrying a replica's `answeredInstead`, this is
+    // the line that would catch it. The equality ALSO still decides pass-vs-refuse in the branch
+    // above (via `!readiness.ok`), which is a different half of the same contract.
+    expect(script).toContain("readiness.seen === version")
+    expect(script).not.toContain("readiness.attempts >= 1")
+    // And the refuse branch still owns the equality that stops the lane.
     expect(script).toContain("if (!readiness.ok)")
+  })
+
+  test("every cannot-measure exit cleans up the throwaway prefix", () => {
+    // `process.exit` terminates without unwinding, so the try/finally that removes the temp
+    // prefix at the bottom of the file never runs for it. Two of the three cannot-measure paths
+    // inside the try used to leak a directory holding a fully installed package; they now go
+    // through one helper that THROWS, so the finally does the cleanup by unwinding — more robust
+    // than a helper that removes the prefix by hand, because it keeps working if a fourth path is
+    // added. No bare `process.exit` may remain inside the try, and the sentinel must be turned into
+    // an exit code by a catch OUTSIDE the finally (so cleanup still happens first).
+    expect(script).toContain("function exitCannotMeasure(code: number): never {")
+    expect(script).toContain("throw Object.assign(new CannotMeasure(")
+    expect(script).toContain("class CannotMeasure extends Error {}")
+    // The helper body must be EXACTLY the throw. If it ever starts calling `process.exit` — even
+    // `process.exit(code)`, the reachable terminator a well-meaning refactor reaches for — the
+    // throw stops being reached, the cleanup finally never unwinds, and the leak is back. So the
+    // body between the helper's braces may contain only the throw statement.
+    const helperBody = script.slice(
+      script.indexOf("function exitCannotMeasure(code: number): never {"),
+      script.indexOf("function exitCannotMeasure(code: number): never {") + 200,
+    )
+    const inner = helperBody.slice(helperBody.indexOf("{") + 1, helperBody.indexOf("}"))
+    expect(inner).toContain("throw Object.assign(new CannotMeasure(")
+    expect(inner).not.toContain("process.exit")
+    const body = script.slice(script.indexOf("class CannotMeasure"), script.indexOf("} catch (error) {"))
+    // No bare `process.exit(<literal>)` may remain between the try's start and the outer catch:
+    // that is the shape that skipped the finally and leaked the prefix.
+    expect(body).not.toMatch(/[^A-Za-z]process\.exit\(\d\)/)
+    // All three cannot-measure paths CALL the helper. (`exitCannotMeasure(` matches only the call
+    // sites — the `function exitCannotMeasure(code` declaration has no paren right after the name.)
+    expect(body.match(/exitCannotMeasure\(/g)?.length).toBe(3)
+    // The cleanup finally and the catch-to-exit-code are two SEPARATE clauses (an inner try that
+    // only has a finally, wrapped by an outer try that only has a catch): the throw unwinds through
+    // the cleanup finally first, then the outer catch turns the sentinel into the exit code. So the
+    // order in the source is class → cleanup → catch.
+    const classAt = script.indexOf("class CannotMeasure")
+    const cleanup = script.lastIndexOf("if (ownPrefix) rmSync(prefix, { recursive: true, force: true })")
+    const catchAt = script.lastIndexOf("} catch (error) {")
+    expect(classAt).toBeGreaterThan(0)
+    expect(cleanup).toBeGreaterThan(classAt)
+    expect(catchAt).toBeGreaterThan(cleanup)
+    expect(script).toContain("if (error instanceof CannotMeasure)")
   })
 })
 
