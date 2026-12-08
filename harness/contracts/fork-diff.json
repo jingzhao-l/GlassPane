@@ -3841,7 +3841,7 @@
     },
     {
       "file": "CHANGELOG.md",
-      "forkHash": "d2a7bdf79535f09aceac5f7dc2e0e412de6e6e17"
+      "forkHash": "a52790ca8d47e6778c6b2e19c94830f1ffb0203c"
     },
     {
       "file": "contracts/dependency-floors.json",
@@ -4233,7 +4233,7 @@
     },
     {
       "file": "SYNCLOG.md",
-      "forkHash": "f7488298a10e1f55fb2ce3f9e93555f1aebb62d5"
+      "forkHash": "78ba390fb486b8ad5626e4107cce84d2fbc7d3bd"
     }
   ]
 }
