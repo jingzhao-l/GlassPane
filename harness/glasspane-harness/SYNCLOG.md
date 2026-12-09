@@ -3,6 +3,64 @@
 一次同步一条，倒序。每条必须给出：**改动面数字**（`fork-diff` 输出）、**跑了哪些闸、结果如何**、**没跑的部分照实写没跑**。
 
 
+## 2026-12-09 · patch 0.15.26 —— 收口上一轮 0.15.25 半发布 + fork-diff 金样补记（号跳到 0.15.26）
+
+### 〇、本轮性质与号是怎么花的
+
+开工时整树干净（HEAD `c5e8b61d`，`0.15.25`），但排查发现上一轮 **0.15.25 是半发布**：父仓打了带签名的 `v0.15.25` tag（→ 当时 split commit `1da6e0e6`），而 npm registry 三包 latest 仍停 `0.15.24`、split 仓无 `v0.15.25` tag、无 GitHub Release——**没有任何用户持有 0.15.25 字节**。trunk 本轮已前进到新 split commit，split 仓 `published-tags-immutable` ruleset 让已落的 `v0.15.25` 指针不可更新/删除，唯一出路是取新号 **0.15.26**（内容与 0.15.25 意图一致，外加本轮两笔收口）。`CHANGELOG.md` 不留 0.15.25 空号，其内容并入 0.15.26 条目。
+
+另一笔开工发现：主干上 `fork-diff` 尺子**一直红着**（0.15.25 批次改了 8 个 fork 文件却没跟着 `--record`，`our content moved`×8）。四桶计数不变，只有哈希移动，属合法金样重记——本轮随提交补记。
+
+### 一、改动面数字（fork-diff 输出）
+
+`4625 identical / 299 edited / 143 added / 1708 deleted` —— 四桶计数与 0.15.21/0.15.23/0.15.24 一致，**零形状漂移**；本版移动的只是版本号 + curl pin + kernel 追平带来的哈希（两份 README、`CHANGELOG.md`、`docs/install.md`、`product.json`、`packages/opencode/package.json`、`scripts/install.sh`、`bun.lock`），随取号同批 `--record`。
+
+`brand-surface` 血缘 **9716**（baseline 9716，3358 文件，未变）；`tool-surface` 面 A 21.23% / 面 B 23.77%（两面本就在 10% 文档限外，crossing check 已花掉，仅 LOC 棘轮守——本版零 fork 源码新增，棘轮不移动）。`product-surface` **6644 agreement / 0 problem @0.15.26**（`installer-curl-pinned` 规则逼出 5 处 curl pin 逐字追平）。
+
+### 二、两轮审查（bugbot + supply-chain）
+
+- **bugbot（fork 定制面 + 尺子层，正确性/边界/异常/一致性）**：报一条 P1「`glasspane-preflight.sh` 死代码」。**复核否证**——该脚本是 `FORK.md` 明文记录的手动前置检查（"先跑，秒级"），不是 CI 闸、从未声称有自动消费者；把它接进 workflow 反而是范围扩张。另两条 P2（`verify-published` NOT-OBSERVED 分支的 polling 措辞、`postinstall` `return` vs `return false`）经读码**否证/判化妆性**：措辞只在 `listening===true` 分支合成（彼时 `polls=40` 为真值，准确）；调用方 `if (placement)` 真值判定，`undefined`/`false` 行为一致。
+- **supply-chain（发布与安装面）**：零 P0/P1。publish 仅投 owner 基础设施（npm `glasspane-harness*` + `jingzhao-l/glasspane-harness` Release，上游 ghcr/AUR/homebrew tail 已删）；curl 通道 sha256+GPG 双验、签名指纹钉 `…043A1298`、错钥好签亦拒；npm 通道验 `dist.integrity`；升级路径无第三方脚本执行（in-app curl leg 已禁）；配置目录单一真源、项目插件有 trust gate；外部标识符不过 ASCII 白名单（Unicode/标点接受、只拒控制字符）。一条 P2（`core/src/global.ts` 的 `xdg*!` 非空断言）判**维持现状**：上游 core 的 by-design 乐观假设，macOS HOME 恒在、不可利用，为化妆性加固去改上游 core 会白涨 fork 分叉面。
+
+### 三、闸读数（0.15.26 上实测）
+
+| 闸 | 数字 | 判据 |
+| --- | --- | --- |
+| fork-diff | 299 edited / 143 added / 1708 deleted（四桶不变，金样重记后 --check 绿） | 重记合法（仅哈希移动） |
+| tool-surface | 面 A 21.23%、面 B 23.77%，no growth past baseline | 棘轮绿 |
+| surface-semantics | 0 hit / 23 文件，positive 3/3 | 绿 |
+| brand-surface | 血缘 9716 == baseline 9716 | 绿 |
+| product-surface | 6644 agreement / 0 problem @0.15.26 | 绿 |
+| hook-liveness | 21 hooks vs v1.18.32，no drift | 绿 |
+| kernel-pin | 0.1.23 == pin，26 契约文件 sha 对 | 绿（probe：0.1.23 即 published latest） |
+| kernel-conformance | 16 fixtures / 1 impl / golden 全对 | 绿 |
+| opencode 固定点 | 216 pass / 0 fail / 1524 expect | 绿 |
+| tui 快照 | 37 pass / 0 fail / 8 snapshots | 绿 |
+| 四包 typecheck | opencode / tui / sdk/js / plugin 全 rc=0 | 绿 |
+| publish --dry-run | pack 干净，wrapper optionalDeps == product.json 矩阵 | 绿 |
+| check-workflows(+self-test) | 5 workflow clean / 48 case | 绿 |
+| check-doc-links | 275 内链 / 46 外链 / 525 表格，OK | 绿 |
+
+### 四、诚实边界
+
+`verify-published` 端到端、npm publish、Release 资产核对本轮在 0.15.26 上真跑（见汇报收口证据）。`gp_*` 工具面需要 `glasspaned` 在跑的 daemon 席位——本机未起 daemon，**未观测**，不声称通过。
+
+### 五、发布三格 + 端到端（0.15.26 上真跑）
+
+**发布链**：主仓 main `3483430a` 推送（0/0）→ `subtree split` 重切，split tree `62c7680e…` == `HEAD:harness/glasspane-harness` 逐字相等 ✓ → 普通推送 fast-forward 到 split main（`1da6e0e6..2c277971`，无需 force）→ split commit `2c277971` 上打 `git tag -s v0.15.26`（Good signature，`0929EA31…043A1298` 即安装器钉的那把）→ 推 tag 触发 split 仓 Release（run `48220474039` 全绿：version-check ✓ / 两 binary ✓ / SHA256SUMS + GPG ✓ / create-release ✓）。
+
+**Release**（非草稿）`targetCommitish=2c277971…`（被 tag 的 commit，非分支名），六资产齐：darwin-arm64.zip + darwin-x64.zip + 各自 `.asc` + SHA256SUMS.txt + `.asc`。
+
+**npm**：独立 dispatch（run `48221461304` 全绿，含它自己的「install the published bytes and run them」端到端），publish-gate 断 `DISPATCH_REF=refs/tags/v0.15.26`。registry 三包 `--prefer-online` 实测 **0.15.26**：`glasspane-harness` / `-darwin-arm64` / `-darwin-x64`。
+
+**端到端（用户路径）**：`verify-published.ts 0.15.26` 全绿——registry 三包可读、装进临时前缀、两条命令 `--version`=0.15.26、`os=["darwin"] cpu=["arm64","x64"]`、每平台包在位、registry integrity hash 在、**provenance attestation (slsa.dev/provenance/v1) 在**、MCP SDK patch 8 项在、内嵌 web 由该 binary 服出（doctype + /assets/）。npm 全局装隔离前缀：两命令 0.15.26。curl 兜底通道：SHA256SUMS `./glasspane-harness-darwin-arm64.zip: OK`，`.asc` 经 install.sh 内嵌公钥在一次性 GNUPGHOME 里验 `Good signature … 0929EA31DF4F7429F63FC53189D88B1D043A1298`。
+
+**两条工作流**：本版未改 `.github/workflows/*`（`check-workflows` 5 clean、self-test 48 case 绿）。
+
+### 六、诚实边界（未观测）
+
+`gp_*` 工具面需要 `glasspaned` 在跑的 daemon 席位——本机未起 daemon，**未观测**，不声称通过。补它的确切命令：`glasspaned`（起 daemon 后跑一轮真 `gp_*` 调用）。真模型轮次、真 TUI 观感：**未观测**（无真模型/TUI 交互轮次，属物理边界）。
+
 ## 2026-12-08 · patch 0.15.24 —— 收口 verify-published 两个真缺陷（上一轮中断的未提交活）
 
 ### 〇、本轮性质
