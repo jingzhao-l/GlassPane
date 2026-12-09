@@ -8,28 +8,45 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); the product 
 semantic versioning starting at `0.1.0` (pre-1.0: the surface may still move, the evidence
 contract does not).
 
-<!-- [Unreleased] 保留注释行，本轮归入 [0.15.25] -->
+<!-- [Unreleased] 保留注释行，本轮归入 [0.15.26] -->
 
-## [0.15.25] — 2026-12-09
+## [0.15.26] — 2026-12-09
 
 > **取 patch**：产品形状（状态文件字段、退出码集合、CLI 参数、npm 包 `bin` 声明）一条没碰。
-> 本版内容只是把主干上一笔 kernel 追平（GlassPane 19a5e81f，`iterate-kernel` 0.1.22 → 0.1.23）
-> 搬进已发布的 artifact，让 `release-artifact` 的「已发布 tag 树 == 主干子树」等式重新成立。
+> 本版内容与上一轮取号意图一致（kernel 0.1.23 追平），加上本轮两笔收口。
 
-**为什么必须取号**：19a5e81f 把 fork 子树（`kernel-pin.json` / `kernel-conformance.json` /
-`bun.lock` / `packages/opencode/package.json` / `docs/kernel-integration.md`）抬到 0.1.23 并
-推上主干 main，但当时没跟着 re-split + 取号。已发布的 `v0.15.24` 树仍停在 0.1.22 ⇒
-GlassPane 主仓 CI 的 `harness rulers` lane 转红（`artifact` 尺子："what users install ≠ what
-this repository says it shipped"），并因 `assert-tag-ready` 要求被 tag 那笔 sha 的 ci.yml
-全绿而按住主仓自己的发版。已发布的 tag 永不移动，唯一出路是取一个新号把当前子树发出去。
+**号是怎么花的（0.15.25 作废，跳到 0.15.26）**：上一轮把 `product.json`/`packages/opencode/package.json`/
+`bun.lock`/文档 curl pin 抬到 0.15.25、在父仓打了带签名的 `v0.15.25` tag（指向当时的 split commit
+`1da6e0e6`），但**发布没走完**——npm registry 三包 latest 仍停在 `0.15.24`、split 仓没有 `v0.15.25` tag、
+也没有 GitHub Release。即没有任何用户拿到过 0.15.25 的字节。本轮 trunk 已前进到新的 split commit，
+split 仓 `published-tags-immutable` ruleset 让已落的 `v0.15.25` 指针不可更新/删除，唯一出路是取新号。
+**不留 0.15.25 空号条目**（它从未成为发布物，留一条会让读者以为它可装），其全部内容并入本条。
 
-**同批收口 19a5e81f 在主仓侧漏掉的三处对账**：主仓那笔只改了 fork 子树与 pin，漏了三处
-可复算主张与两把金样尺子，本轮在 trunk 一并补齐（见主仓 `1.31.22` 条目）——文档数字
-（`harness/README.md`、`docs/kernel-integration.md`）、`fork-diff` 金样、`tool-surface`
-kernel attribution 金样。
+**本轮三笔收口**：
+
+1. **fork-diff 金样补记（上一轮漏做的 `--record`）**：0.15.25 批次改了 8 个 fork 文件（两份 README、
+   `CHANGELOG.md`、`docs/install.md`、`product.json`、`packages/opencode/package.json`、`scripts/install.sh`、
+   `bun.lock`——版本号 + curl pin + kernel 追平），但没跟着重记 `fork-diff.json` 金样 ⇒ 主干上这把尺子一直是红的
+   （"our content moved"×8）。四桶计数不变（299 edited / 143 added / 1708 deleted），只有哈希随版本号与 pin 移动，
+   属合法的金样重记。本轮在提交里同批 `--record`。
+2. **两轮审查（bugbot + supply-chain）零必修**：正确性/边界/异常面审 gp_* 工具面、TUI 渲染、verify-published、
+   registry-readiness、publish/build、kernel-pin/conformance、尺子层；供应链面审 publish 目标（仅 owner 基础设施）、
+   三条安装通道完整性（curl 通道 sha256+GPG 双验、npm 通道 dist.integrity）、升级路径无第三方脚本执行、
+   配置目录解析顺序、标识符信任（Unicode 外部标识不被误拒）。bugbot 报的一条 P1"preflight 死代码"经复核
+   **否证**——`glasspane-preflight.sh` 是 FORK.md 记录的手动前置检查，不是 CI 闸，从未声称有消费者；一条
+   `verify-published` "polling 措辞" P2 经复核**否证**——该措辞只在 `listening===true` 分支合成，彼时 `polls=40`
+   为真值；一条 `postinstall` `return`/`return false` P2 为化妆性一致性（调用方 `if (placement)` 真值判定，行为正确），
+   按既有先例判维持现状。
+
+3. **kernel 追平（0.1.22 → 0.1.23）搬进发布物**：GlassPane 主干 `19a5e81f` 把 fork 子树
+   （`kernel-pin.json` / `kernel-conformance.json` / `bun.lock` / `packages/opencode/package.json` /
+   `docs/kernel-integration.md`）抬到 0.1.23，但没跟着 re-split + 取号 ⇒ 已发布的 `v0.15.24` 树仍停在 0.1.22，
+   `release-artifact` 尺子转红（"what users install ≠ what this repository says it shipped"）。本版把该子树发出去，
+   让「已发布 tag 树 == 主干子树」等式重新成立。同批补齐该笔在主仓侧漏掉的三处对账（文档数字、`fork-diff` 金样、
+   `tool-surface` kernel attribution 金样，见主仓 `1.31.22` 条目）。
 
 **位点**：`product.json` version + `install.curl` pin、`packages/opencode/package.json`
-version、`bun.lock` 版本头、`scripts/install.sh` 与 `docs/install.md` 的 curl pin（三处镜像
+version、`bun.lock` 版本头、`scripts/install.sh` 与 `docs/install.md` 的 curl pin（五处镜像
 逐字随取号走，`product-surface` 的 `installer-curl-pinned` 规则逐个抓出并要求逐字一致）。
 
 ## [0.15.24] — 2026-12-08

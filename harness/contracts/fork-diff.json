@@ -2,7 +2,7 @@
   "baseTag": "v1.18.32",
   "forkPath": "harness/glasspane-harness",
   "referenceClone": ".external/opencode",
-  "observedAt": "2026-12-08",
+  "observedAt": "2026-12-09",
   "counts": {
     "identical": 4625,
     "edited": 299,
@@ -2199,7 +2199,7 @@
     {
       "file": "bun.lock",
       "upstreamHash": "7b1f4b0e90c6b7c4269e9c2ff13b893ed2200f5c",
-      "forkHash": "2125b0c75cea725650bd8a0a3fae4e6c2ab97d81"
+      "forkHash": "21026e93eb8fed658ac74471b7e2b3b1b50a6d0c"
     },
     {
       "file": "bunfig.toml",
@@ -2814,7 +2814,7 @@
     {
       "file": "packages/opencode/package.json",
       "upstreamHash": "3a44b8729b9f8eec7fbeffcd12fac65701327f5e",
-      "forkHash": "b31dc88bf8ac16e4b0cedaf2c05172a991036c85"
+      "forkHash": "0837ae543b3e107364ad3b57fb7299ec473f2d46"
     },
     {
       "file": "packages/opencode/script/build.ts",
@@ -3609,7 +3609,7 @@
     {
       "file": "README.md",
       "upstreamHash": "b5a4c8ddd9794e8c20bd287603bfa0c336522796",
-      "forkHash": "5e5a4e7c2a131fbdf9009cfe7a33860a0e7fbfbb"
+      "forkHash": "8d97933208a1a45d16f420ed47810f51d5fb71e7"
     },
     {
       "file": "script/beta.ts",
@@ -3841,7 +3841,7 @@
     },
     {
       "file": "CHANGELOG.md",
-      "forkHash": "a52790ca8d47e6778c6b2e19c94830f1ffb0203c"
+      "forkHash": "7b6a6f1b6eaad96b5c4a002c59342bb73c4b8f0d"
     },
     {
       "file": "contracts/dependency-floors.json",
@@ -3877,7 +3877,7 @@
     },
     {
       "file": "docs/install.md",
-      "forkHash": "790e07b4eb3bc7864be494d5f544ae80373e00ba"
+      "forkHash": "447e6a2463755dc68e837a49b4a630d0e6b35604"
     },
     {
       "file": "docs/kernel-integration.md",
@@ -4189,11 +4189,11 @@
     },
     {
       "file": "product.json",
-      "forkHash": "560e49e5a75a92fff5c9b76b1baf3ba2d74d5605"
+      "forkHash": "c025541953dea8257c88efbf5fcdfcf234b98151"
     },
     {
       "file": "README.zh-CN.md",
-      "forkHash": "9d6be6bd5cc02595bb19cb51e6ce5ec9ecb2e831"
+      "forkHash": "1a0b3d9f6d51785ba2db3ef50fcabc107c9efb4c"
     },
     {
       "file": "script/assert-ci-green.mjs",
@@ -4229,7 +4229,7 @@
     },
     {
       "file": "scripts/install.sh",
-      "forkHash": "6cea07aad83d8e4ad34ec846ab63d8290688ea17"
+      "forkHash": "68dd76ce18f656acc7c07e23d24b03a002e086f1"
     },
     {
       "file": "SYNCLOG.md",
