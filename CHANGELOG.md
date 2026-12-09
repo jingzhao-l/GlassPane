@@ -3,6 +3,47 @@
 本文件记录 GlassPane 的值得注意的变更。格式遵循 Keep a Changelog，版本号遵循 Semantic Versioning，条目按时间倒序。
 
 
+## [1.31.22] — 2026-12-09
+
+**版本判断：patch。** 四条判据一条没碰：状态文件字段没动、退出码集合没动、CLI 参数没动、
+npm 包 `bin` 声明没动。本版是上一笔 kernel 追平（19a5e81f）漏掉的对账位点收口 + 一处
+lock 漂移修复，全部非行为面，不改产品形状。
+
+- **修的缺陷（上一笔 19a5e81f 追平 iterate-kernel 0.1.23 时漏改的可复算主张与金样）**：
+  那笔改了 pin 与四处消费位点，却漏了三处读数与两把尺子的金样，被主仓 CI 强卡的闸判红
+  （run 48001512065 三条 lane 红）：
+  1. **文档数字追平**：`harness/README.md`「内核 pin 版本」与 `kernel-integration.md`
+     「内核语料出处戳记」仍写 0.1.22，被 `check-doc-links`（ci.yml:226）与 updater 的
+     `scripts-daily-20261020.test.mjs` 断言判红 —— 可复算主张与真源契约不符即撒谎的数字。
+     真源 `kernel-pin.json.version` 与 `kernel-conformance.json.kernel.version` 均已 0.1.23。
+  2. **fork-diff 金样**：改了 4 个 fork 侧文件但漏跑 `fork-diff --record`，divergence surface
+     不再匹配，harness rulers lane（ci.yml:299）红。重记后 identical/edited/added/deleted
+     计数不变，仅 4 文件自身 sha 更新（fork-diff 不覆盖 `harness/contracts/`，与下一笔独立）。
+  3. **tool-surface 金样**：面 B 的 kernel attribution 记的是金样自己的 kernel version，闸转红
+     （golden 还认 0.1.22）。重记后 `observedAt` 与 attribution 追到 0.1.23，面 A/B 的 LOC 与
+     占比逐字未变（A 16 文件 21.23%、B 240 文件 23.77%，recorded==now），`! over the limit`
+     两行是常驻越限噪声（基线本身在限外、crossing check 已花），非本版引入。
+- **修的缺陷（mcp-shell 嵌套 lock 漂移）**：19a5e81f 把 `mcp-shell/package.json` 的
+  iterate-kernel pin 抬到 0.1.23 时漏更新 `mcp-shell/package-lock.json`，嵌套 lock 的
+  `packages[""]` 声明与 `node_modules/iterate-kernel` 条目仍停在 0.1.22。CI 跑 `npm ci`
+  只信 lock、对这种漂移 fail-closed；mcp-shell 自己的 `daily-20261206-lock-pin-sync.test.mjs`
+  抓到了它（766 里 fail 2）。修法按该测试写明的口径：lock 是 `npm ci` 唯一服从的真源，
+  把 lock 的 kernel 声明与物化条目（version/resolved/integrity）一并追到 0.1.23，与 manifest
+  pin、根 lock、已安装包三处同号。取最小改法：只动 kernel 相关三行，不引入 lock 其它 churn。
+
+**审查另判两条按设计、不修（留痕）**：① 安全代理 P2——engine.sock 服务端无 `getpeereid`
+peer 鉴权，与探针 socket 的 fail-closed 凭据校验强度不一致。这是 `SECURITY.md` §2.2 / §6
+成文的信任模型（0600 + 0700 目录，同用户即全权，挡的是其他账户），11-08 台账已 (e) 项确证
+是设计现状；改它会扩大产品面，超出本轮授权。② 正确性代理 P2——`gp_export_evidence`
+payload 溢出 remedy「点名它没有的 `limit` 旋钮」。**实测证否**：`knobs.length===0` 分支
+返回 "this tool advertises no parameter that shrinks a reply"，未点名 `limit`；超时侧
+`toolAuthorsTimeoutAdvice` 返回 false（transport 自答，不重写）。该 P2 字面主张不成立。
+其 `capture_view` 三分支 retry 措辞差异同理有测试各钉（`persisted`/`mimeType` 分别被
+dispatch/review-2026-10-09 钉住），`mimeType` 分支明写「sending it again performs nothing」
+是有意的只读语义，非漂移。
+
+**本版不含 `[Unreleased]`**（开工时该段为空）。
+
 ## [1.31.21] — 2026-12-08
 
 **版本判断：patch。** 四条判据一条没碰：`projects.json` 的字段集合没动（新增的
