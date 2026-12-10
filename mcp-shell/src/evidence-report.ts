@@ -160,10 +160,16 @@ export function renderHTML(pack: EvidencePackReportView, diagnostics: string | u
  * 一段 ANSI 能把光标移走覆盖掉它说过的话。daemon 那一侧为这件事立过规矩
  * （R5-03：`<0x20` 控制字符一律转义），这里补齐壳这一侧。
  *
+ * 这条字符类是 C0（0x00–0x1F，除保留的 \t \n）加 DEL（0x7F），**再加 C1**
+ * （U+0080–U+009F）。C1 不能漏：U+009B 是 8 位 CSI 引导符、U+009D 是 OSC、
+ * U+0090 是 DCS——一份 UTF-8 解码后的标题带着 `\u009b…` 就能照样在终端里
+ * 起一段控制序列，而从前只挡 C0 的判据放它过去了。注释说的"这一类控制字符"
+ * 必须真的指这一整类，否则守卫比它自称的窄。
+ *
  * `\t`(0x09) 与 `\n`(0x0a) 保留——它们是这份报告自己的排版，不是外来字符。
  */
 export function escapeTerminalControl(value: string): string {
-  return value.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, (character) =>
+  return value.replace(/[\u0000-\u0008\u000b-\u001f\u007f\u0080-\u009f]/g, (character) =>
     `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 

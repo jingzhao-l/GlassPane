@@ -450,7 +450,11 @@ export const TOOL_SPECS: readonly ToolSpec[] = [
   },
   {
     name: "gp_observe",
-    description: "Snapshot the attached app's accessibility tree.",
+    description:
+      "Snapshot the attached app's accessibility tree. " +
+      "WARNING: the tree is full element titles and values (sometimes a document's text), and it " +
+      "enters this conversation — the same exposure as gp_capture_view's image, with text instead " +
+      "of pixels. Anything your model provider logs will retain whatever the app had on screen.",
     engineMethod: "observe",
     inputSchema: {
       type: "object",

@@ -206,6 +206,23 @@ test("gp_probe_status forwards an argument-less probe_status call (P6 §5.4)", a
   assert.ok(outcome.content[0].text.includes("attachedHasProbe"));
 });
 
+/* gp_observe 与 gp_capture_view 跨同一条边界（内容进对话，model provider 会留存）。
+   gp_capture_view 的 description 早已带 WARNING，gp_observe 一直是裸一句——可它的树
+   里全是 element title/value（有时是文档正文），对"会留在哪"的诚实度不该比像素那一侧低。
+   反向变异：把 gp_observe description 里的 WARNING 删掉，这条变红。 */
+test("gp_observe discloses the provider-retention exposure like gp_capture_view does", () => {
+  for (const name of ["gp_observe", "gp_capture_view"]) {
+    const tool = TOOL_BY_NAME.get(name);
+    assert.ok(tool, `${name} exists`);
+    assert.match(tool.description, /WARNING/, `${name} description must carry a WARNING`);
+    assert.match(
+      tool.description,
+      /model provider|your model/,
+      `${name} must name where the content lands (the model provider's retention): ${tool.description}`,
+    );
+  }
+});
+
 test("last_evidence rejects a schema-violating pack as isError (spec §6.3)", async () => {
   const { engine, io } = makeEngine();
   const lv = TOOL_BY_NAME.get("gp_last_evidence");

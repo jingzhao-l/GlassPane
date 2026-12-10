@@ -19,6 +19,12 @@ lock 漂移修复，全部非行为面，不改产品形状。
   2. **fork-diff 金样**：改了 4 个 fork 侧文件但漏跑 `fork-diff --record`，divergence surface
      不再匹配，harness rulers lane（ci.yml:299）红。重记后 identical/edited/added/deleted
      计数不变，仅 4 文件自身 sha 更新（fork-diff 不覆盖 `harness/contracts/`，与下一笔独立）。
+     **本版另有一次同因同形的 fork-diff 漂移（12-10 本轮修）**：台账笔 `da8dbc82` 给
+     `harness/glasspane-harness/SYNCLOG.md` 追加 58 行 0.15.26 收口记录（numstat 58+/0-，
+     纯追加），金样停在更早的 `3483430a`，于是 SYNCLOG.md 自身 forkHash 从 `78ba390f`
+     漂到 `70f7378b`，fork-diff「our own file moved」把 main 判红（runs 48192543829 起连续
+     5 笔）。重记后四个计数仍逐字未变（4625/299/143/1708），只追 SYNCLOG 自身 sha。判据用
+     字节不用提交信息。**两次 fork-diff 红各由一条独立台账笔驱动，非同一处**。
   3. **tool-surface 金样**：面 B 的 kernel attribution 记的是金样自己的 kernel version，闸转红
      （golden 还认 0.1.22）。重记后 `observedAt` 与 attribution 追到 0.1.23，面 A/B 的 LOC 与
      占比逐字未变（A 16 文件 21.23%、B 240 文件 23.77%，recorded==now），`! over the limit`
@@ -41,6 +47,31 @@ payload 溢出 remedy「点名它没有的 `limit` 旋钮」。**实测证否**�
 其 `capture_view` 三分支 retry 措辞差异同理有测试各钉（`persisted`/`mimeType` 分别被
 dispatch/review-2026-10-09 钉住），`mimeType` 分支明写「sending it again performs nothing」
 是有意的只读语义，非漂移。
+
+**12-10 本轮审查另修三条（均为行为面 remedy/契约，仍不取 minor——状态文件字段、退出码集合、
+CLI 参数、`bin` 声明四条判据一条没碰，改的是错误文案与工具 description）**：
+
+- **`capture_view` 下界自指 remedy（P2，修）**：建议倍率下界 0.1，而 `Dispatcher` 拒一切
+  <0.1 的 scale。建议一旦钳在下界，"retry with scale: 0.1" 点的是调用方刚传的数——同一次调用、
+  同一个失败、自指死循环（A5 形状）。`EngineCore.payloadTooLargeRemedy`（新抽纯函数）改为：建议
+  在下界时点"分窗口/分区域再看"、交代 0.1 是下界；建议确实更小时仍给可执行的 scale 重试。
+  把下界抽成 `PngEncoding.minScale`，不再在两处各写一个 0.1。测试 `testPayloadTooLargeRemedyBranches`
+  双分支各钉（含反向对照：可重试分支不许被误改掉）。
+- **markdown 报告终端转义漏 C1（P2，修）**：`escapeTerminalControl` 只挡 C0+DEL，U+009B（8-bit
+  CSI）等 C1 控制符裸过去——注释自称挡住"这一类控制字符"，判据却比它自称的窄（诚实性形状）。
+  字符类补 `\u0080-\u009f`。测试 `markdown report escapes C1 controls too` 各钉 U+009B/U+009D
+  转成可见 `\uXXXX`（反向变异：删字符类即红）。
+- **`gp_observe` 漏披露 provider 留存边界（P2，修）**：`gp_capture_view` 的 description 早已带
+  WARNING（画面进对话、provider 会留存），而 `gp_observe` 的树里全是 element title/value（有时
+  文档正文），却只一句"Snapshot the attached app's accessibility tree."，对"会留在哪"的诚实度
+  不该比像素那一侧低。补上同形 WARNING。测试 `gp_observe discloses the provider-retention exposure`
+  双工具并列各钉（反向变异：删 WARNING 即红）。**此改动让面 A 净增 10 行，tool-surface 金样本轮
+  --record 重记**（属本轮自己的有意增长，见下一条 chore 提交）。
+
+**`--list-projects` 编码失败文案的一处措辞收紧（P2，修）**：原 next 写 "the file itself parses
+(`python3 -m json.tool …` proves it)"——但编码失败只证明内存里的 `[ProjectEntry]` 编不出去，没测过
+文件可解析。改为如实交代"本进程读进了 N 条，所以字节解析得过，坏在输出侧"，不再冒充测过文件。
+相邻 `.unreadable` 分支本就判据与事实同源，未动。
 
 **本版不含 `[Unreleased]`**（开工时该段为空）。
 

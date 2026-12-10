@@ -49,15 +49,19 @@ public enum PngEncoding {
         return context.makeImage() ?? image
     }
 
+    /// 建议倍率的下界：更小的图对视觉模型没有意义，那条路应该是"分窗口/分区域再看"。
+    /// `Dispatcher.handleCaptureView` 拒绝一切 < 此值的 scale，所以建议一旦钳在这里，
+    /// "再缩一点重试"就成了自指死循环。
+    public static let minScale = 0.1
+
     /// 超限时给调用方的建议倍率：PNG 字节数近似随像素面积变化，所以按面积开方折算，
     /// 再打一个 0.9 的折扣（编码器的滤镜/元数据开销不是严格随面积走的），最后**向下**
     /// 取到一位小数——向上取整等于建议一个仍然放不下的倍率。
-    /// 下界 0.1：更小的图对视觉模型没有意义，那条路应该是"分窗口/分区域再看"。
     public static func suggestedScale(byteCount: Int, limit: Int) -> Double {
-        guard byteCount > 0, limit > 0 else { return 0.1 }
+        guard byteCount > 0, limit > 0 else { return minScale }
         let ratio = Double(limit) / Double(byteCount)
         let tenths = (ratio.squareRoot() * 0.9 * 10).rounded(.down)
-        return min(1, max(0.1, tenths / 10))
+        return min(1, max(minScale, tenths / 10))
     }
 
     public static func encode(

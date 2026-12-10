@@ -290,3 +290,16 @@ test("the renderer's own newlines and tabs survive", () => {
   assert.ok(plain.includes("\n"), "换行是这份 markdown 自己的排版，不许被吃掉");
   assert.equal(plain, fixture("report.ok-01.md"), "无控制字符的输入必须逐字节不变（金样仍成立）");
 });
+
+/* C1 控制字符（U+0080–U+009F）同样要被转义。 */
+test("markdown report escapes C1 controls too, not just C0", () => {
+  const CSI8 = String.fromCharCode(0x9b);   /* 8-bit CSI */
+  const OSC8 = String.fromCharCode(0x9d);   /* 8-bit OSC */
+  const hostile = structuredClone(goldenPack());
+  hostile.signals.act.selector.title = `Save${CSI8}[2J${OSC8}52;c;aGVsbG8=${OSC8}\\`;
+  const out = renderMarkdown(hostile, undefined);
+  assert.equal(out.includes(CSI8), false, "报告里不许出现裸的 8-bit CSI（U+009B）");
+  assert.equal(out.includes(OSC8), false, "报告里不许出现裸的 8-bit OSC（U+009D）");
+  assert.ok(out.includes("\\u009b"), "U+009B 必须被转成可见的 \\uXXXX");
+  assert.ok(out.includes("\\u009d"), "U+009D 必须被转成可见的 \\uXXXX");
+});

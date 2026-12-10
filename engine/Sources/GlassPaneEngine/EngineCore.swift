@@ -50,6 +50,26 @@ public final class EngineCore {
         return stripped.map { $0 + "; " + basis } ?? basis
     }
 
+    /// `capture_view` 超帧预算的 remedy。建议倍率下界是 0.1（`PngEncoding.suggestedScale`），
+    /// 而 `Dispatcher.handleCaptureView` 拒绝一切 <0.1 的 scale。当建议**已经被钳在下界**时，
+    /// "retry with scale: 0.1" 要么点的是调用方刚传进来的数、要么是一个 <0.1 而被拒的数——
+    /// 同一次调用、同一个失败、自指死循环（A5 的形状）。那个分支老实的下一步只有分窗口/
+    /// 分区域再看。判据是"建议已在下界"，不是"建议 <= 请求值"：requested=1.0 时建议 0.4 是
+    /// 一条真能解决问题的重试，仍要点名它。抽成纯函数是因为端到端几乎够不到下界那一支：
+    /// 0.1 只剩 1% 像素，正常截图压不超预算。
+    static func payloadTooLargeRemedy(
+        byteCount: Int, limit: Int, suggested: Double, requestedScale: Double
+    ) -> String {
+        if suggested <= PngEncoding.minScale {
+            return "this capture is already at the 0.1 floor (the smallest scale this tool offers), "
+                + "so retrying cannot shrink it further — capture a smaller window or a narrower "
+                + "region instead; the PNG is \(byteCount) bytes against a \(limit)-byte frame "
+                + "budget and no scale at or above \(PngEncoding.minScale) encodes it under that budget"
+        }
+        return "retry with scale: \(suggested) (smaller windows or lower scale keep the image "
+            + "legible to a vision model without breaking the frame limit)"
+    }
+
     /// A wall-clock step (NTP correction, sleep/wake) makes an elapsed-time
     /// measurement come out **negative**. The frozen schema pins
     /// `latencyMs`/`pingMs` at `minimum: 0` (kernel
@@ -1674,10 +1694,12 @@ public final class EngineCore {
         } catch let error as PngEncoding.EncodingError {
             switch error {
             case let .tooLarge(byteCount, limit, suggested):
+                let remedy = Self.payloadTooLargeRemedy(
+                    byteCount: byteCount, limit: limit, suggested: suggested, requestedScale: scale)
                 throw GPError(
                     code: .payloadTooLarge,
                     message: "the PNG came out at \(byteCount) bytes, over the \(limit)-byte frame budget",
-                    remedy: "retry with scale: \(suggested) (smaller windows or lower scale keep the image legible to a vision model without breaking the frame limit)"
+                    remedy: remedy
                 )
             case .encoderUnavailable:
                 throw GPError(

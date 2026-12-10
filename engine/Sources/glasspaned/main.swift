@@ -1338,7 +1338,7 @@ if options.listProjects {
             "registryPath": registry.filePath,
             "entriesRead": registry.count,
             "error": "the registry this process read (\(registry.count) entries) could not be encoded for output (\(error)) — nothing was listed",
-            "next": "the file itself parses (`python3 -m json.tool \(RemedyCommand.quote(registry.filePath))` proves it); this is a daemon-side output defect, and nothing this command holds was published"
+            "next": "this process read \(registry.count) entries out of the file, so the bytes parse — the fault is on this daemon's output side (re-run `python3 -m json.tool \(RemedyCommand.quote(registry.filePath))` to confirm the file itself is intact and check the daemon's version); nothing this command held was published"
         ], to: .standardError)
         exit(1)
     }

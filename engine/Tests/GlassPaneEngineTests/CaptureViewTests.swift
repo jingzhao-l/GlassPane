@@ -232,6 +232,29 @@ final class CaptureViewTests: XCTestCase {
         }
     }
 
+    /// A5 的同一形状（EngineCore 的 payloadTooLarge 分支，抽成
+    /// `EngineCore.payloadTooLargeRemedy` 纯函数测）：调用方已经在下界 0.1、而建议倍率又落在
+    /// <= 当前 scale 时，"retry with scale: X" 点的是它刚传进来的那个数——同一次调用、同一个
+    /// 失败、自指死循环。那个分支必须改成"分窗口/分区域再看"，且不得再出现可重试的 scale。
+    /// 抽成纯函数是因为端到端几乎够不到下界那一支（0.1 只剩 1% 像素，正常截图压不超预算），
+    /// 那样一条测试根本跑不出下界分支——不是没测就是假绿。
+    func testPayloadTooLargeRemedyBranches() {
+        // 在下界、建议不再更小：不得让人照原 scale 重试，必须指向分窗口/分区域并交代下界。
+        let floor = EngineCore.payloadTooLargeRemedy(
+            byteCount: 3_000_000, limit: 2_400_000, suggested: 0.1, requestedScale: 0.1)
+        XCTAssertFalse(floor.lowercased().contains("retry with scale"),
+                       "下界的 remedy 不许再让人照原 scale 重试：\(floor)")
+        XCTAssertTrue(floor.lowercased().contains("window") || floor.lowercased().contains("region"),
+                      "下界的 remedy 必须指向分窗口/分区域：\(floor)")
+        XCTAssertTrue(floor.contains("floor"), "下界的 remedy 必须交代 0.1 是下界：\(floor)")
+        // 反向对照：建议确实更小时，仍给可执行的 scale 重试（这条分支不许被误改掉）。
+        let retryable = EngineCore.payloadTooLargeRemedy(
+            byteCount: 3_000_000, limit: 2_400_000, suggested: 0.4, requestedScale: 1.0)
+        XCTAssertTrue(retryable.lowercased().contains("retry with scale: 0.4"),
+                      "可重试分支必须仍点名建议倍率：\(retryable)")
+        XCTAssertFalse(retryable.contains("floor"), "可重试分支不该说已在下界：\(retryable)")
+    }
+
     /// 报出去的倍率必须是**真的应用了的**那个，不是请求值。
     func testAppliedScaleReportsWhatWasActuallyApplied() throws {
         let image = try makeImage(width: 200, height: 100)
