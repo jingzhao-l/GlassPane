@@ -2,6 +2,47 @@
 
 一次同步一条，倒序。每条必须给出：**改动面数字**（`fork-diff` 输出）、**跑了哪些闸、结果如何**、**没跑的部分照实写没跑**。
 
+## 2026-12-10 · 零改动纯审查轮（不取号）—— v0.15.26 三格已齐，两路审查零需修项
+
+### 〇、本轮性质与号是怎么花的
+
+本轮**零代码改动，不取号**。开工时整树干净（HEAD `8740aab8`，产品号 `0.15.26`），v0.15.26 三格已齐（tag `2c277971`／Release 非草稿 6 资产带签名／registry 三包 0.15.26）。tag 之后 trunk 子树只动了台账与金样（SYNCLOG、fork-diff、面 A 基线），无产品代码变动，`release-artifact --check` 绿（split main tree `063eae5a` == trunk 子树，仅 SYNCLOG 落后 58 行属 `△` 容忍，下一号带走）。零产品改动即零形状变动，无需新号——本轮的价值是两路审查的读数与两笔遗留分支的收口判定。
+
+### 一、改动面数字（fork-diff 输出）
+
+`4625 identical / 299 edited / 143 added / 1708 deleted` —— 四桶计数与 0.15.21/0.15.23/0.15.24/0.15.26 一致，**零形状漂移**；本版只随台账补记移动 SYNCLOG 哈希。
+
+`brand-surface` 血缘 **9716**（baseline 9716，3358 文件，未变）；`tool-surface` 面 A 21.23% / 面 B 23.76%（两面本就在 10% 文档限外，crossing check 已花掉，仅 LOC 棘轮守——本轮零 fork 源码新增，棘轮不移动）。`product-surface` **6644 agreement / 0 problem @0.15.26**。`hook-liveness` 21 hooks 对齐 pin，无漂移。`kernel-pin --check` iterate-kernel@0.1.23 = published latest（`--probe` 无漂移）。
+
+### 二、两路审查（bugbot + supply-chain，同类子代理，无 diff 通读现存代码）
+
+**supply-chain：零真实漏洞（无 P0/P1/P2）**。逐面确认：`publish.ts` 只发三个产品包、上游 registry tail（ghcr/AUR/homebrew）已删；`postinstall.mjs` 重算 sha512 对 registry `dist.integrity`、leaf 拒符号链接、装后 `--version` 失败即回滚；`install.sh` 三通道——release-asset 走 sha256 + GPG（pinned 指纹 fail-closed，仅显式 `GLASSPANE_HARNESS_ALLOW_UNVERIFIED=1` 才过且退 3）；两条 workflow 全 SHA-pin、签名强制 + 指纹门、npm publish 带 provenance；config 目录优先级 managed > 项目 > 全局，product 名压过 legacy 名，auto-discovered 插件有 `GLASSPANE_HARNESS_TRUST_PROJECT_PLUGINS` 信任闸。3 条非缺陷 Info（npm `dist.integrity` 自证固有局限、安装器内嵌信任根共址、指纹引用非共享 manifest）。
+
+**bugbot：零 P0/P1 正确性缺陷**。判定留 Swift、错误帧三字段、`permission.ask` 死钩子、无外人基建推送、os/cpu 门读已安装 manifest——逐条 spot-check 干净。2 条 P2/Info 候选**经代码复核判为维持现状**（见下"决定"）。
+
+### 三、上一轮遗留分支两笔（同一机制）—— 均已被 main 取代，字节判定
+
+- **`gp-harness-orphan-20261010`**（10-10 ENOSPC 被杀时的五个文件）：那句"拿 `product.json` 跟自己比"的自回显 os/cpu 断言已改成读**已安装** manifest（`verify-published.ts:355-372`，12-08 随 v0.15.24 落地）；其余四文件都在 main，`installer-selftest.sh` 演进为独立自检脚本（`harness/tools/*-selftest.*`）。
+- **`gp-harness-sc5-fork-20261020`**（tip `f32ef8dd`）：`script/registry-readiness.ts` 与 main 逐字节相同；`providers.ts` 的 provider 注册 + `glasspane-provider-registration.test.ts` + `registry-readiness.test.ts` 都在 main。面 A 那半早已并（`8e321d4c`）。
+
+两笔的远端分支已不在（`git ls-remote` 无 orphan/sc5），内容经字节与语义复核均已由 main 的更新版本取代，无并回动作。
+
+### 四、端到端与反向
+
+`verify-published 0.15.26` 全绿（装得上、两命令报版本、os/cpu 门匹配、provenance 带、MCP SDK patch 在、内嵌 web 真供 HTML）。三通道真装：npm（隔离前缀双命令 0.15.26）、bun add -g、curl 兜底（下载 arm64 zip + SHA256SUMS + `.asc`，sha256 `OK`，GPG `Good signature`，pinned 指纹 `0929EA31…1298` 逐字匹配）。
+
+### 五、本轮的决定
+
+1. **不取号** —— 依据：零产品代码改动（两路审查零需修项），v0.15.26 三格已齐，形状无变动。回滚：无（未发任何东西）。
+2. **`gp_probe_status` 双连接判维持现状** —— 依据：`daemon.ts` 里 `call`/`probeCapabilities` 各自独立连接并在读完时 `finish()` destroy，第二次调用时槽已释放，非自锁；竞争下诚实降级为 `GP_E_ENGINE_UNREACHABLE` + "the payload below is all the daemon gave"，不谎报。回滚：无（未改）。
+3. **注释"all six gp_*"判维持现状** —— 依据：实测 index.ts 恰 6 个 gp_ 工具，"six" 与现实相符非漂移；该句为 rule-3 命名空间作用域作依据，非从计数推判定。回滚：无（未改）。
+
+### 六、未观测的边界（物理边界）
+
+真 TUI 会话观感、真模型轮次、`gp_*` 对真 daemon 的往返——本机无交互 TUI/模型会话驱动，属物理边界；daemon 1.26.0 在跑且 socket 在位（能力对账的承载面存在），但 gp_* 往返需真会话。补上它的命令：`glasspane-harness`（起交互 TUI）+ 挂真模型 provider 后驱动一轮 `gp_observe`/`gp_act`。
+
+---
+
 
 ## 2026-12-09 · patch 0.15.26 —— 收口上一轮 0.15.25 半发布 + fork-diff 金样补记（号跳到 0.15.26）
 
