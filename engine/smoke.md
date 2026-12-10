@@ -2183,3 +2183,34 @@ schema / daemon / mcp-shell）与 tag/Release/registry 两包全对齐 1.31.21�
    （+23），CI harness-rulers lane 转红一次；在隔离干净 worktree `--record` 重记基线
    （fork B 恒 14591、mcpShell A 恒 13046 未洗进并行会话未提交的 verify-published.ts），
    CI 复跑十 lane 全绿。这是 spec 授权的唯一 `--record` 情形（engine 有意功能增长）。
+## 2026-12-10 · v1.31.22 取号轮真机核对
+
+被测产物＝main `1262eb6f`（tag v1.31.22）。本轮发版＝1.31.22（patch）：收口上一笔
+`release: 1.31.22` 因 fork-diff 红而发不出去的号 + 三条审查发现的 remedy/契约缺陷。
+`git status --porcelain` 开工为空、无并行的别人未提交批次。
+
+1. **MCP `initialize` 端到端（发布物，干净前缀）**：树内 `npm pack` 装进
+   `/var/tmp/.../e2e/prefix`，stdin 打一条 `initialize` ⇒ 回包 `serverInfo.name=glasspane-mcp`、
+   `serverInfo.version=1.31.22`。**本轮实测抓到一次本机假象**：升版前编译的 debug `dist`
+   （mtime 早于 set-version）回 `1.31.21`；与 12-08 那条同形——发布物里的 `mcp-shell/dist` 是
+   CI 从干净树 build 的产物，归档内逐字 `1.31.22`，假象只在本机陈旧 debug 树。
+2. **daemon `--permissions`（隔离 `--state-dir`）**：exit 0、`verdict=granted`，accessibility /
+   input-monitoring / screen-recording 三席 granted；developer-tools 诚实 `unverifiable` 并给 next
+   `<binary> --check-developer-tools`。本轮还实测到它显式回答「`--permissions` reads no state，
+   这趟点名的 `--state-dir` root 未被咨询、未写」——只读语义有自陈，非副作用。
+3. **面板 AX `kAXPressAction` 走查（本轮做了，接 12-08 缺的那格）**：`make-app.sh` 出
+   release `GlassPane.app`，`open -n ... --args --state-dir <隔离根>` 起面板；自写 Swift AX
+   walker（`AXUIElementCopyAttributeValue` 三参形式，见下）遍历 253 元素，列出 31 个
+   `gp-*` 控件，权限页四席与开发者工具卡均按 daemon 实测呈现（三席 granted、developer-tools
+   `questionmark.circle` + `验证调试能力` 按钮）。**AX press 实测**：`axpress 94165 gp-refresh`
+   → `kAXPressAction` 返回 0（success），控件是活的、非幻影按钮。补跑命令（walk 全树）：
+   `swiftc axwalk.swift -framework ApplicationServices && ./axwalk <pid>`；press 单个控件：
+   `./axpress <pid> gp-refresh`。
+4. **信号闸（重建后二进制）**：SIGTERM / SIGINT 均自行退出（码 0）且 socket 文件被 unlink。
+5. **发布顺序**：push main → CI 绿 → 核 split 子树（本轮两笔 harness 契约金样改动都在
+   `harness/contracts/`、不在 `harness/glasspane-harness/` split 前缀内，split 树 hash 与
+   远端 main 一致，无需重推）→ 签名 tag `git tag -s -m` → push tag 触发 Release → dry → publish。
+6. **Swift AX helper 的坑（复用）**：`AXUIElementCopyAttributeValue` 在本机 Swift import 是
+   **三参**（element, attribute, &value → AXError），不是 C 的四参（error 走 out-param 会报
+   `extra argument in call`）；`kAXPressAction`/`kAXRoleAttribute` 等是 `String`，传给需要
+   `CFString` 的 `AXUIElementPerformAction` 要 `as CFString`。
