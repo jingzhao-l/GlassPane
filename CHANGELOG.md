@@ -3,6 +3,43 @@
 本文件记录 GlassPane 的值得注意的变更。格式遵循 Keep a Changelog，版本号遵循 Semantic Versioning，条目按时间倒序。
 
 
+## [1.31.23] — 2026-12-11
+
+**版本判断：patch。** 四条判据一条没碰：状态文件字段没动、退出码集合没动、CLI 参数没动、
+npm 包 `bin` 声明没动。本版只有一处对外可见文案修正（删两行），无行为面变化。
+
+- **修的缺陷（install.sh 拒绝文案夹带开发者自辩）**：`refuse_located_root` 在给用户的
+  「判据／缺什么／没写入／下一步」四行之外，多印了两行内部推理——「这一枚原样透传给
+  installer/cli.js 时它优先级最高：刚 clone 的那一棵会被无视」「npm install 会以这个被拒的
+  目录为 cwd 真的跑起来——所以这里停下」。这违反对外文案红线（GUI/安装器文案禁写内部
+  引用与开发者自辩；诚实由行为保证，不靠对用户解释实现细节）。`installer/cli.js` 的
+  `locatedRootRefusal` 本来就没带这两行，所以两条一键入口（`install.sh` 与
+  `npx glasspane-install`）在**非钉住的散文**上已经不一致。修法取最小：删掉 install.sh 那
+  两行，使两处一致且不再对用户解释护栏实现。这四行字节钉住的判定行
+  （`installer/test/daily-20261030-entry-parity.test.mjs:194-201`）逐字未动，parity 闸
+  10/10 仍绿。
+
+**审查另判按设计／不修（留痕）**：① 两处 Swift remedy「不可执行」判误报——`probeUnavailable`
+在 restore 路径的两种拒绝（`EngineCore.swift:2548-2549`、`:2562-2563`）都已把 tier-2 出路
+（pass `steps`）写进 remedy 文本；`projectLimit` 的 remedy 已带 `--list-projects` 这条
+reader-location 出路。② `sigwait` 循环 `guard code == 0 else { continue }` 属防御性——信号集
+是固定常量，无已知产地。
+
+**harness 线的发现（不在本版修，归属明确）**：`.github/workflows/harness-contract.yml` 的
+`hook-liveness vs upstream (latest)` lane 自上游 `opencode v2.5.1` 起每笔 push 红。探针以
+exit 2「测不了」拒绝，但报的因是「检出缺失/不可读」——**误诊**：检出在、也可读，真相是上游
+把整层插件地板删了（`packages/opencode/` 没了、全仓再无 `export interface Hooks`、钉住的
+`hooksFile packages/plugin/src/index.ts` 不在、两个 `scanDirs` 不在、fork 绑定的
+`tool.execute.after` 与 `experimental.session.compacting` 出现次数为 0）。这恰是这条 lane
+存在要答的「上游换地板 → 冻结升级」，却被包装成管道故障。**它不挡本仓发版**：
+`assert-tag-ready` 只问 `ci.yml`（HEAD 上绿）。判据与归属：探针语义在
+`harness/tools/hook-liveness.mjs`，归 10:30 那条 harness 线（改它会与那条线的金样/tag 撞车），
+故本轮不碰 `harness/`，把诊断交那条线。
+
+**发布物核对**：tag `v1.31.23`、Release 非草稿、归档不含 harness、registry 两包等号——见
+本轮收口汇报与 `specs/` 台账（只新增，不改历史结论）。
+
+
 ## [1.31.22] — 2026-12-09
 
 **版本判断：patch。** 四条判据一条没碰：状态文件字段没动、退出码集合没动、CLI 参数没动、
