@@ -34,7 +34,7 @@ set -eu
 # 勿手改）：一键安装 clone 的是这个 **tag**，不是移动的 main——同一天两个人跑
 # 同一条命令必须拿到同一份源码。入口脚本本身仍从 main 取，因为它是唯一需要
 # "最新"的东西：钉的是哪个 tag 就写在这行里。
-GLASSPANE_RELEASE="v1.31.22"
+GLASSPANE_RELEASE="v1.31.23"
 
 # 输出函数先定义：下面第 (0) 条 HOME 闸要用 fail 说话，而它必须排在任何 $HOME 展开之前。
 say() { printf '%s\n' "$*"; }
@@ -274,8 +274,6 @@ refuse_located_root() { # $1=旗标/变量名 $2=目录
     done
     say "  现在缺的是：${_rr_missing} 不在"
   fi
-  say '  这一枚原样透传给 installer/cli.js 时它优先级最高：刚 clone 的那一棵会被无视，'
-  say '  npm install 会以这个被拒的目录为 cwd 真的跑起来——所以这里停下，不 clone、不委托。'
   say '本轮没有 clone、没有写入任何东西。'
   say "下一步：${_rr_label} 指一棵真的仓库（上面两条判据都在），或去掉 ${_rr_label} 让它 clone 一份（ref: ${REF}）。"
   exit 1
