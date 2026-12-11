@@ -2,6 +2,63 @@
 
 一次同步一条，倒序。每条必须给出：**改动面数字**（`fork-diff` 输出）、**跑了哪些闸、结果如何**、**没跑的部分照实写没跑**。
 
+## 2026-12-11 · 零改动纯审查轮（不取号）—— v0.15.26 三格已齐，两路审查零需修项
+
+### 〇、本轮性质与号是怎么花的
+
+本轮**零代码改动，不取号**。开工时整树干净（HEAD `9349d3cd`，产品号 `0.15.26`），v0.15.26 三格已齐（tag `c3f56510`／Release 非草稿 6 资产带签名 `targetCommitish=2c277971`／registry 三包 0.15.26）。`release-artifact --check` 绿（split main tree `7abac788` == trunk 子树；仅 SYNCLOG 落后属 `△` 容忍，下一号带走）。两路审查（bugbot + supply-chain）均零 P0/P1，无产品形状变动，故零改动即零形状变动，无需新号。
+
+### 一、改动面数字（fork-diff 输出）
+
+`4625 identical / 299 edited / 143 added / 1708 deleted` —— 四桶计数与 0.15.21/0.15.23/0.15.24/0.15.26 一致，**零形状漂移**；`fork-diff --check` 绿（divergence matches the recorded surface）。
+
+`brand-surface` 血缘 **9716**（baseline 9716，3358 文件，未变）；`tool-surface` 面 A 21.23% / 面 B 23.76%（两面本就在 10% 文档限外，crossing check 已花掉，仅 LOC 棘轮守——本轮零 fork 源码新增，棘轮不移动）。`product-surface` **6644 agreement / 0 problem @0.15.26**。`hook-liveness` 21 hooks 对齐 pin，bound hooks 2/2，无漂移。`kernel-pin --check` iterate-kernel@0.1.23 = published latest（`--probe` 无漂移）。
+
+### 二、两路审查（bugbot + supply-chain，同类子代理，无 diff 通读现存代码）
+
+**bugbot（正确性/边界/一致性）：零 P0/P1**。判定留 Swift（`present()` 逐字转写 `reply.result`，成功标题是中性的 "answered"）、错误帧恒三字段（`rawRequest` total，降级串/缺 remedy/坏 JSON/id 不匹配均落三字段 `DaemonError`）、`permission.ask` 零命中（走 `ctx.ask`→`events.publish(Asked)`+`reply`）、socket trust 写位判定、namespace 劫持守卫（`registry.ts:300` 过滤 custom `gp_*`）、台账路径守卫三层。2 条 P2/Info 候选**经复核判维持现状**（见下"决定"）。
+
+**supply-chain（发布与安装面）：零 P0/P1**。`publish.ts` 是故意死端（只 `console.error`+`exit 2`，CI 要求 exit 2）；仅投 owner 基建、上游 tail（ghcr/AUR/homebrew）已删；`build.ts` 从 audited `bun.lock` 取原生变体、清 `SENTRY_*`；`postinstall.mjs` 重算 sha512 对 registry `dist.integrity`、leaf 拒符号链接、失败 rename 回滚；`install.sh` curl 通道 sha256+GPG 双验、指纹钉 `0929EA31…1298` fail-closed、仅 `GLASSPANE_HARNESS_ALLOW_UNVERIFIED=1` 才过且退 3、区分 404 与被拦；两条 workflow 全 SHA-pin、签名强制、npm publish 带 provenance；config 目录 managed>项目>全局、项目插件/工具有 trust gate；无 TLS 旁路开关。1 条 P2（remedy 文案里的固定 `/tmp` 名）与 2 条 Info 判维持现状（见下"决定"）。
+
+### 三、上一轮遗留分支收口判定 —— backup-x 快照（本地独有）
+
+`refs/backup-x/pre-reword-20261106`（本地 ref，不在任一远端）是 11-06 那批 `[gp]` 提交**被 reword 前**的快照，merge-base 落后 main 268 笔。字节判定它承载的内容**均已以某形式在 main**：`fix(gates)` 的 `lock-name`/`lock-version` 两条规则在 `product-surface.mjs:168-175`；`fix(registry)` 的 `gp_act` 顶不掉守卫在 `tool/registry.ts:291-292`；`fix(tool-face)` 的席位两分答话在 `daemon.ts:616-617`；`fix(rulers)` 的按名覆盖面在 `tool-surface.mjs`；`fix(kernel)` 的符号链接叶守卫、`fix(compaction)`、`fix(deps)` 两笔均在。抽样 4 个源文件（`daemon.ts`/`decision-log.ts`/`verify-published.ts`/`config/plugin.ts`）main 侧行数均 ≥ backup-x（654≥631、182=182、593≥567、112≥93），main 是严格超集。**判定：已被 main 的 reword 后版本取代，删除 ref**（删前判据写入本轮 SYNCLOG 条目）。
+
+### 四、闸读数与端到端（0.15.26 上实测）
+
+| 闸 | 数字 | 判据 |
+| --- | --- | --- |
+| fork-diff | 299 edited / 143 added / 1708 deleted，`--check` 绿 | 零形状漂移 |
+| tool-surface | 面 A 21.23%、面 B 23.76%，no growth past baseline | 棘轮绿 |
+| surface-semantics | 0 hit / 23 文件，positive 3/3 | 绿 |
+| brand-surface | 血缘 9716 == baseline 9716，3358 文件 | 绿 |
+| product-surface | 6644 agreement / 0 problem @0.15.26 | 绿 |
+| hook-liveness | 21 hooks vs v1.18.32，bound 2/2，no drift | 绿 |
+| kernel-pin | 0.1.23 == pin，26 契约文件 sha 对 | 绿（probe：0.1.23 即 published latest） |
+| kernel-conformance | 16 fixtures / 1 impl / golden 全对 | 绿 |
+| opencode 固定点 | 216 pass / 0 fail / 1524 expect | 绿 |
+| tui 快照 | 37 pass / 0 fail / 8 snapshots | 绿 |
+| 四包 typecheck | opencode / tui / sdk/js / plugin 全 rc=0 | 绿 |
+| release-artifact | split main `7abac788` == trunk 子树；1 tolerated lag（SYNCLOG） | 绿 |
+| check-workflows --self-test | 48 用例各验能红（28 变异 + 20 合法形状静默） | 绿 |
+| check-workflows | 5 workflow 干净 | 绿 |
+| check-doc-links | 32 份文档 / 275 内链 / 46 外链 / 526 表格，无死链失效锚 | 绿 |
+
+端到端三通道真装（隔离前缀，非全局污染）：**npm** `glasspane-harness@0.15.26` 装入隔离前缀，两命令 `--version` 均 0.15.26；**bun add -g**（bun 按信任闸拦 postinstall → `bun pm -g trust` 后两命令 0.15.26，placeholder 拒绝文案对未跑 postinstall 如实报错）；**curl 兜底** 下载 arm64+x64 zip + SHA256SUMS + `.asc`，双 zip sha256 `OK`，GPG `Good signature`，pinned 指纹 `0929EA31…1298` 逐字匹配。`verify-published 0.15.26` 全绿（装得上、两命令报版本、os/cpu 门读**已安装** manifest、provenance 带、MCP SDK patch 在、内嵌 web 真供 HTML）。Release `targetCommitish=2c277971` 是被 tag 的 commit SHA（非 0.6.4 那次的分支名）。
+
+### 五、本轮的决定
+
+1. **不取号** —— 依据：零产品代码改动（两路审查零需修项），v0.15.26 三格已齐，形状无变动。回滚：无（未发任何东西）。
+2. **bugbot 的 `DAEMON_ORIGIN` symbol→serializable-sentinel 判维持现状** —— 依据：该 symbol 标记只在进程内 `tool.execute.after` 触发点读（`session/tools.ts:122` 改的是同一内存 `output`），实测 symbol 在 `{...spread}` 存活、仅被 `JSON.parse(JSON.stringify)`/`structuredClone` 丢弃；今日无任何序列化边界跨越，属防漂移加固而非真缺陷，本轮零改动轮不为此开号。回滚：无（未改）。
+3. **supply-chain 的 remedy 固定 `/tmp` 名判维持现状** —— 依据：那两行是打印给用户/agent 自己跑的 copy-paste 指引（非脚本执行），脚本自身下载走 `mktemp -d`（install.sh:488/649）；固定名是"fetch→读→跑"两步的必要形状，且 `installer_remedy_url` 把 ref 钉到具体 commit SHA。改它会让 copy-paste 可用性变差而无实测收益。回滚：无（未改）。
+4. **删除本地 `refs/backup-x/pre-reword-20261106`** —— 依据：内容经字节/语义复核均已被 main 取代（见第三节）。回滚：`git update-ref refs/backup-x/pre-reword-20261106 67160ac1`（tip `67160ac1`）。
+
+### 六、未观测的边界（物理边界）
+
+真 TUI 会话观感、真模型轮次、`gp_*` 对真 daemon 的往返——本机无交互 TUI/模型会话驱动，属物理边界；daemon `glasspaned` 在跑且 socket 在位（`pgrep` 实测 pid 58851，socket `~/.glasspane/engine.sock`），但 gp_* 往返需真会话驱动。补上它的命令：`glasspane-harness`（起交互 TUI）+ 挂真模型 provider 后驱动一轮 `gp_observe`/`gp_act`。musl/baseline 目标本机无对应平台（`product.json` 声明但无 CI lane），未观测。
+
+---
+
 ## 2026-12-10 · 零改动纯审查轮（不取号）—— v0.15.26 三格已齐，两路审查零需修项
 
 ### 〇、本轮性质与号是怎么花的
