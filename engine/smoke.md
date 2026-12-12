@@ -2214,3 +2214,16 @@ schema / daemon / mcp-shell）与 tag/Release/registry 两包全对齐 1.31.21�
    **三参**（element, attribute, &value → AXError），不是 C 的四参（error 走 out-param 会报
    `extra argument in call`）；`kAXPressAction`/`kAXRoleAttribute` 等是 `String`，传给需要
    `CFString` 的 `AXUIElementPerformAction` 要 `as CFString`。
+
+## 2026-12-12 · 面板 AX 走查（接 12-08 那格，本轮用压 pane 切换证非幻影）
+
+隔离 `make-app.sh --settings-bin <debug glasspane-settings> --out <临时目录> --skip-daemon` 出 `GlassPane.app`
+（自签通过），`open` 起于隔离状态根。自写 Swift AX walker（三参 `AXUIElementCopyAttributeValue`）遍历 262
+元素、列 31 个 `gp-*` 控件（四席权限卡 + `gp-nav-*` 六侧栏项 + `gp-refresh`/`gp-refresh-all` +
+`gp-verify-developer-tools` 等）。**判非幻影的判据升级**：不止看 `kAXPressAction` 返回 0，而是压
+`gp-nav-updates` 后按控件前缀数面板内容——权限页 `gp-perm-*` 11 → 更新页 `gp-update-*` 13，pane 真切了；
+`gp-nav-permissions`/`evidence`/`projects` 均返回 success。`selected` 属性在非默认按钮上恒 false 是按设计
+（侧栏用显式 Button + 背景色/字重表达选中，`ConsoleRootView.sidebarButton`，非 `List(selection:)`），故不可
+拿 `AXSelected` 当 pane 判据。全程隔离 `--state-dir` + 临时 app 副本，真 daemon（PID 34281 / `~/.glasspane`）
+未触碰，走查完只关自己起的副本。同轮 `--permissions`（隔离根）三席 granted、developer-tools `unverifiable`；
+`--check-developer-tools` 诚实 `denied` + 可执行 next。
