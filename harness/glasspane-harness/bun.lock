@@ -462,7 +462,7 @@
         "htmlparser2": "8.0.2",
         "ignore": "7.0.5",
         "immer": "11.1.4",
-        "iterate-kernel": "0.1.23",
+        "iterate-kernel": "0.1.24",
         "jsonc-parser": "3.3.1",
         "mime-types": "3.0.2",
         "minimatch": "11.0.10",
@@ -2759,7 +2759,7 @@
 
     "isomorphic-ws": ["isomorphic-ws@5.0.0", "", { "peerDependencies": { "ws": "*" } }, "sha512-muId7Zzn9ywDsyXgTIafTry2sV3nySZeUDe6YedVd1Hvuuep5AsIlqK+XefWpYTyJG5e503F2xIuT2lcU6rCSw=="],
 
-    "iterate-kernel": ["iterate-kernel@0.1.23", "", { "dependencies": { "zod": "4.6.7" } }, "sha512-+mJu5u+PZYxAcQIvw581A5aRnsftlPVMioSIJwfCW1OMtHm4kLO2duPucEynCLRrMFtfTnOT6AFxJfInUYiAqQ=="],
+    "iterate-kernel": ["iterate-kernel@0.1.24", "", { "dependencies": { "zod": "4.6.7" } }, "sha512-P2IDn3Th4GHAyS04yuRvhXtcC9mylCfSTJ1WyHVk+hWSkKJbTGgLjw81ytLJC85RUsG6xNPNQ5mvFtTuSmCNXw=="],
 
     "jackspeak": ["jackspeak@4.2.3", "", { "dependencies": { "@isaacs/cliui": "^9.0.0" } }, "sha512-ykkVRwrYvFm1nb2AJfKKYPr0emF6IiXDYUaFx4Zn9ZuIH7MrzEZ3sD5RlqGXNRpHtvUHJyOnCEFxOlNDtGo7wg=="],
 
