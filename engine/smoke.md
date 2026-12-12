@@ -2227,3 +2227,16 @@ schema / daemon / mcp-shell）与 tag/Release/registry 两包全对齐 1.31.21�
 拿 `AXSelected` 当 pane 判据。全程隔离 `--state-dir` + 临时 app 副本，真 daemon（PID 34281 / `~/.glasspane`）
 未触碰，走查完只关自己起的副本。同轮 `--permissions`（隔离根）三席 granted、developer-tools `unverifiable`；
 `--check-developer-tools` 诚实 `denied` + 可执行 next。
+
+## 2026-12-13 · 纯审查轮真机核对（零代码改动、不取号；接 12-12 的 AX 走查）
+
+隔离 `make-app.sh --settings-bin engine/.build/debug/glasspane-settings --out <临时目录> --skip-daemon` 出
+`GlassPane.app`（自签通过），`open -n … --args --state-dir <隔离根>` 起于隔离状态根。自写 Swift AX walker
+（三参 `AXUIElementCopyAttributeValue`）遍历 **128 元素、列 28 个 `gp-*` 控件**（四席权限卡 `gp-perm-*` 6、
+六个 `gp-nav-*` 侧栏项、`gp-refresh`/`gp-refresh-all`、`gp-verify-developer-tools`、`gp-guide-*` 四席引导按钮等）。
+**判非幻影仍按 pane 切换**：压 `gp-nav-updates` → `AXError 0`，权限页 `gp-perm-*` 9 → 更新页 `gp-update-*` 12；
+压 `gp-nav-evidence` → success，证据页出现 `gp-refresh-evidence`；压 `gp-nav-permissions` → success，权限页
+`gp-perm-*` 回到 9。控件是活的、pane 真切。元素数 128/控件 28 比 12-12 的 262/31 少，是因这一趟面板未把全部
+卡片展开（折叠态少渲染），不影响判据。全程隔离 `--state-dir` + 临时 app 副本，**未触碰真 daemon**
+（PID 37387 / `~/.glasspane`，evidence 目录 582 条完好），走查完只关自己起的副本（两次 `pgrep` 复核空命中）。
+同轮 `--permissions`（隔离根）三席 granted、developer-tools `unverifiable` 并自陈只读语义（`--state-dir` root 未被咨询）。
