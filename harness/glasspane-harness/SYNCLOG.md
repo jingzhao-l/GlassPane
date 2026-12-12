@@ -2,6 +2,44 @@
 
 一次同步一条，倒序。每条必须给出：**改动面数字**（`fork-diff` 输出）、**跑了哪些闸、结果如何**、**没跑的部分照实写没跑**。
 
+## 2026-12-12 · patch 0.15.27 —— 收口 kernel 0.1.24 追平的发布形态缺口（release-artifact 红 → 取新号发布）
+
+### 〇、本轮性质与号是怎么花的
+
+本轮由 iterate-kernel 每两日线触发：kernel 发 0.1.24（`iterate-skill` 提交 `77f1f68d`，见 kernel CHANGELOG），四处消费方同轮追平 pin。追平 fork 侧时触发发布链义务——上一轮 0.15.26 之前的 0.1.23 追平从未切号发布，`v0.15.26` 的树停在该批之前；本轮 kernel 再进到 0.1.24 后主干子树继续前进，`release-artifact --check` 对已发布的 `v0.15.26` 报红（5 处 kernel 相关文件只在主干）。`v0.15.26` tag 被 split 仓 `published-tags-immutable` ruleset 锁死（不可更新/删除），唯一出路是取新号 **0.15.27** 并发布。**取 patch**：产品形状（状态文件字段、退出码集合、CLI 参数、npm 包 `bin` 声明）一条没碰，只把 kernel pin/契约字节与版本线位点追平。
+
+### 一、改动面数字（fork-diff 输出）
+
+`4625 identical / 6775 全树 / 299 edited / 143 added / 1708 deleted` —— 四桶计数与 0.15.21/0.15.23/0.15.24/0.15.26 一致，**零形状漂移**；本版移动的是版本号 + curl pin + kernel 追平带来的哈希（两份 README、`CHANGELOG.md`、`docs/install.md`、`product.json`、`packages/opencode/package.json`、`scripts/install.sh`、`bun.lock`），随取号同批 `--record`，`fork-diff --check` 绿（divergence matches the recorded surface）。
+
+### 二、闸读数（0.15.27 上实测）
+
+| 闸 | 数字 | 判据 |
+| --- | --- | --- |
+| fork-diff | 299 edited / 143 added / 1708 deleted（四桶不变，金样重记后 --check 绿） | 重记合法（仅哈希移动） |
+| product-surface | 6644 agreement / 0 problem @0.15.27 | 绿（installer-curl-pinned 逼出 5 处 curl pin 追平） |
+| kernel-pin | iterate-kernel@0.1.24，26 契约文件 sha + 锁完整性同号 | 绿 |
+| kernel-conformance | 16 fixture / 1 impl / golden 全对 | 绿 |
+| check-doc-links | 275 内链 / 46 外链 / 530 表格，OK | 绿 |
+
+父仓 `harness rulers` 作业 30 步（divergence / tool-surface / surface-semantics / brand / product / hook-liveness / release-artifact / 八把 selftest / kernel-pin / patched-deps / kernel-conformance / provider / zod / mcp-redirect）在 rerun `48943894753` 上全绿。
+
+### 三、诚实边界（未观测）
+
+`verify-published` 端到端、npm publish、Release 资产核对本轮在 0.15.27 上真跑（见汇报收口证据）。`gp_*` 工具面需 `glasspaned` 在跑的 daemon 席位——本机未起 daemon，**未观测**，不声称通过。真模型轮次、真 TUI 观感：**未观测**（物理边界）。
+
+### 四、发布三格 + 端到端（0.15.27 上真跑）
+
+**发布链**：主仓 main `efe7fbd7` 推送 → `subtree split` 重切，split tree == `HEAD:harness/glasspane-harness` 逐字相等 ✓ → 普通推送 fast-forward 到 split main（`eb0480a3..f734e68c`，无需 force）→ split commit `f734e68c` 上打 `git tag -s v0.15.27`（Good signature，`0929EA31…043A1298` 即安装器钉的那把）→ 推 tag 触发 split 仓 Release（run `48944153495`：首跑 darwin-x64 因 npm 注册表批量 tarball 下载瞬时失败（esbuild/oxlint/native-preview 跨平台包 `Fail extracting`），rerun 全绿：version-check ✓ / 两 binary ✓ / SHA256SUMS + GPG ✓ / create-release ✓ / Make visible ✓）。
+
+**Release**（非草稿）六资产齐：darwin-arm64.zip + darwin-x64.zip + 各自 `.asc` + SHA256SUMS.txt + `.asc`；SHA256SUMS 两条目与 product.json 矩阵一致。
+
+**npm**：独立 dispatch（run `48945492028` 全绿，含它自己的「install the published bytes and run them」端到端），publish-gate 断 `DISPATCH_REF=refs/tags/v0.15.27`。registry 三包 `--prefer-online` 实测 **0.15.27**：`glasspane-harness` / `-darwin-arm64` / `-darwin-x64`。
+
+**release-artifact**：本地 `--check --transport harness` 绿——split main tree 与 released `v0.15.27` 均 == trunk 子树 tree `0444862d…`，2 agreement / 0 tolerated lag / 0 problem。
+
+**未改 `.github/workflows/*`**（`check-workflows` 由父仓 CI 守）。
+
 ## 2026-12-12 · 零改动纯审查轮（不取号）—— v0.15.26 三格已齐，两路审查零 P0/P1
 
 ### 〇、本轮性质与号是怎么花的
