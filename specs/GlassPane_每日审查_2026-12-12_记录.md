@@ -1,8 +1,14 @@
-# 每日审查 2026-12-12 · 记录（发现 0 / 修复 0 / 否证 2 / 未修 0 · 零版本号）
+# 每日审查 2026-12-12 · 记录（发现 1 / 修复 1 / 否证 2 / 未修 0 · 零版本号）
 
 > 真源提示词：`tools/prompts/daily-glasspane-main.md`。范围＝主仓产品面；`harness/` 不审查不改版本。
-> 本轮**不取号**：两路审查零需修缺陷，无任何代码/契约/文案改动，因此没有可发布的内容——
-> 取号只会烧掉一个号。1.31.23 已是完整发布态，本轮不动它。
+> 本轮**不取号**：两路审查零需修缺陷，唯一改动是父仓 `harness/contracts/fork-diff.json` 金样追平
+> （不消耗任何版本号），与产品发布物字节无关。1.31.23 已是完整发布态，本轮不动它。
+
+## 0.5 本轮发现 → 处置（1 条，已修）
+
+| # | 发现 | 复核 → 处置 | 证据 |
+|---|---|---|---|
+| 1 | 本仓 `ci.yml` 的 `harness rulers` lane 红（CI run `48916156507`，我本轮 docs 提交触发的）：`fork-diff --check` 报 `'SYNCLOG.md': our own file moved (d2164ce6 → c76b560f)`，而 `harness/contracts/fork-diff.json` 仍记旧哈希 | **成立，已修**（跨线修到 harness 契约层） | 上一笔 `cdf8b3c0`（12-11 harness 台账）移动了 `harness/glasspane-harness/SYNCLOG.md`（+57 行）但**没在同笔里 `--record` 金样**。本地复现：`node harness/tools/fork-diff.mjs --check` 逐字命中同一行，rc=1。重记后金样只动两处（`observedAt` 2026-12-10→12-12、`SYNCLOG.md` forkHash），`counts` 4625/299/143/1708 逐字不变 ⇒ 分叉面没长，唯一移动就是那笔台账本身（与 11-28 那条同因同形）。这是父仓 `harness/contracts/` 的金样、不在 split 前缀内，不消耗 harness 版本号，无需推 split 仓。修复提交 `c6c6e578` |
 
 ## 0. 开工时读到的状态（判据＝文件字节）
 
