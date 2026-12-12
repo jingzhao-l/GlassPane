@@ -2199,7 +2199,7 @@
     {
       "file": "bun.lock",
       "upstreamHash": "7b1f4b0e90c6b7c4269e9c2ff13b893ed2200f5c",
-      "forkHash": "21026e93eb8fed658ac74471b7e2b3b1b50a6d0c"
+      "forkHash": "5996ca1783594f8e7accae5cfe2c50036297670a"
     },
     {
       "file": "bunfig.toml",
@@ -2814,7 +2814,7 @@
     {
       "file": "packages/opencode/package.json",
       "upstreamHash": "3a44b8729b9f8eec7fbeffcd12fac65701327f5e",
-      "forkHash": "0837ae543b3e107364ad3b57fb7299ec473f2d46"
+      "forkHash": "6203f4c83964ffd44eb2def4d8b401f6bbe73a59"
     },
     {
       "file": "packages/opencode/script/build.ts",
@@ -3853,11 +3853,11 @@
     },
     {
       "file": "contracts/kernel-conformance.json",
-      "forkHash": "762cfeef51950035f6548908edcd2d0652d0ff9d"
+      "forkHash": "69d0f56cf5c26e842a9baf209bd6efe8f591d9ef"
     },
     {
       "file": "contracts/kernel-pin.json",
-      "forkHash": "2e01b3acdbba7231a29e05f4dc03ca9f2033cce3"
+      "forkHash": "81abe81e6bc71fcc7bfe195a08ede4f5c3cbe91b"
     },
     {
       "file": "contracts/models-catalog.json",
@@ -4233,7 +4233,7 @@
     },
     {
       "file": "SYNCLOG.md",
-      "forkHash": "c76b560f5e0c6d489c4a3156875455dd6b941225"
+      "forkHash": "3df30218207e8b02e0edbcbee8c6720b65ac5baa"
     }
   ]
 }
