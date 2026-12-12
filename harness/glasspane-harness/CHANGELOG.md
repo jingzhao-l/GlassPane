@@ -8,7 +8,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); the product 
 semantic versioning starting at `0.1.0` (pre-1.0: the surface may still move, the evidence
 contract does not).
 
-<!-- [Unreleased] 保留注释行，本轮归入 [0.15.26] -->
+<!-- [Unreleased] 保留注释行，本轮归入 [0.15.27] -->
+
+## [0.15.27] — 2026-12-12
+
+> **取 patch**：产品形状（状态文件字段、退出码集合、CLI 参数、npm 包 `bin` 声明）一条没碰。
+> 本版唯一内容是把上游 `iterate-kernel` 0.1.24 追平搬进发布物，让 `release-artifact` 的
+> 「已发布 tag 树 == 主干子树」等式重新成立。
+
+**号是怎么花的**：上一轮把 kernel 追平到 0.1.23 却没切号发布，`v0.15.26` 的树停在该批之前；
+本轮 kernel 再进到 0.1.24 后主干子树继续前进，`release-artifact --check` 对已发布的 `v0.15.26`
+报红（5 处 kernel 相关文件只在主干）。`v0.15.26` tag 已被 split 仓 `published-tags-immutable`
+ruleset 锁死，唯一出路是取新号 `0.15.27` 并发布。
+
+**本版内容**：
+
+- kernel 0.1.24 追平搬进发布物：`packages/opencode/package.json` 的 `iterate-kernel` pin、
+  `bun.lock`、`contracts/kernel-pin.json`（26 份契约字节）与 `contracts/kernel-conformance.json`
+  （16 fixture 裁决）均按 `--record` 重记到 0.1.24。kernel 0.1.24 修的是 decision-log payload
+  走查的栈溢出拒绝路径（改迭代）与顶层 `round` 的 `-0` 拒绝闸，均为 validator-only 行为，
+  不动语料字节，故 `kernel/fixtures` 与 fork 侧语料零改动。
+- 版本线位点逐字追平 `0.15.27`：`product.json`、`packages/opencode/package.json`、`bun.lock`
+  版本头、`scripts/install.sh` 与 `docs/install.md`、`product.json.curl`、`README.md` 与
+  `README.zh-CN.md` 的 curl pin。
+
+**闸读数**：`product-surface` 6644 agreement / 0 problem @0.15.27；`kernel-pin --check`
+iterate-kernel@0.1.24（26 契约文件 + 锁完整性同号）；`kernel-conformance` 16 fixture 逐条 answered。
 
 ## [0.15.26] — 2026-12-09
 
