@@ -2,6 +2,42 @@
 
 一次同步一条，倒序。每条必须给出：**改动面数字**（`fork-diff` 输出）、**跑了哪些闸、结果如何**、**没跑的部分照实写没跑**。
 
+## 2026-12-12 · 零改动纯审查轮（不取号）—— v0.15.26 三格已齐，两路审查零 P0/P1
+
+### 〇、本轮性质与号是怎么花的
+
+本轮**零代码改动，不取号**。开工时整树干净（HEAD `78642d65`，产品号 `0.15.26`），可用盘 **39 GB**（`df -k`，远高于 4 GiB 门槛）。bun `1.3.14`；`.external/opencode` `describe` == pin `v1.18.32` 且工作树干净；`NODE_EXTRA_CA_CERTS=/var/tmp/glasspane-harness/ca-bundle.pem`（206 张）。两路审查（正确性 + 供应链）均**零 P0/P1**，无产品形状变动，故零改动即零形状变动，无需新号。
+
+### 一、改动面数字（fork-diff 输出）
+
+`4625 identical / 6775 全树 / 299 edited / 143 added / 1708 deleted` —— 四桶计数与 0.15.21/0.15.23/0.15.24/0.15.26 一致，**零形状漂移**；`fork-diff --check` 绿（divergence matches the recorded surface）。
+
+`brand-surface` 血缘 **9716**（baseline 9716，3358 文件，未变）；`tool-surface` 面 A 21.23% / 面 B 23.76%（两面本就在 10% 文档限外，crossing check 已花掉，仅 LOC 棘轮守——本轮零 fork 源码新增，棘轮不移动）；`surface-semantics` 0 hit / 23 文件；`hook-liveness` 21 hooks 对齐 pin，bound hooks 2/2，无漂移。`product-surface` **6644 agreement / 0 problem @0.15.26**。`kernel-pin --check` iterate-kernel@0.1.23 = published latest（`--probe` 无漂移）；`kernel-conformance` 16/16 fixture 逐条 answered。八把 selftest（rulers / kernel-pin / provider-surface / ref-batch / zod-bundle / patched-deps / release-artifact / mcp-redirect-policy）**逐条验证能红且红在其名下理由**。`provider-surface` 面 B 3 method / 面 A 3 / overlap 3 / one-sided 0。`zod-bundle` 记账非清白（GHSA-mrhx-c7xc-m3w5：3 份 zod，2 份低于修复版，理由在契约——清白需裁第三方 zod major，属产品边界）。`release-artifact --check` 绿（split main tree == trunk 子树；artifact 那格仅 SYNCLOG 落后属 `△` 容忍）。`check-workflows --self-test` 48 case（28 变异须被逮 / 20 合法形状须沉默）、`check-workflows` 5 workflow clean、`check-doc-links` 32 份文档 275 内链 46 外链无死链无失效锚点。
+
+**固定点测试**：`glasspane-surface` + `glasspane-kernel` + `glasspane-decision-log` + `glasspane-compaction` 四文件 **216 pass / 0 fail**（1524 expect）；`inline-tool-wrap-snapshot` **37 pass / 0 fail**（8 snapshots / 259 expect）；四包 typecheck（`tsgo --noEmit`）**全 rc=0**。`publish --dry-run` pack 形状绿（`glasspane-harness@0.15.26 packs cleanly`）。
+
+### 二、两路审查（正确性 + 供应链，同类子代理，无 diff 通读现存代码）
+
+**正确性：零 P0/P1**。点名核过且对得上字节的：判定留 Swift（`present()` 逐字转写 `reply.result`）、错误帧恒三字段、`permission.ask` 零命中（走 `ctx.ask`→`events.publish(Asked)`+`reply`）、registry `...glasspane` 展开（`registry.ts:276`，加 `gp_*` 工具不需第二处改）、fork-diff 金样交叉校验两份独立名单（`fork-diff.mjs:446-453`，非自回显）、无 check-after-exit、product-surface 拒 `--record`。3 条低级别候选**经复核判维持现状**（见下"决定"）。
+
+**供应链：零 P0/P1、无新供应链缺口**。SHA256 验证三处成立（install.sh 资产 sha256 / postinstall 重算 sha512 对 registry `dist.integrity` / kernel-pin 逐契约文件 sha256）；GPG 验证在 curl 通道成立（一次性 GNUPGHOME + 嵌入 key + `GOODSIG`**且**`VALIDSIG` 指纹钉 `0929EA31…1298`，别 key 的好签名也拒，`unfetchable .asc ≠ 未发布` 也拒）；TLS 旁路全仓零命中（正扫 + preflight 反面拒绝旁路开关）；无第三方基建投递（`publish.ts` 故意死端 exit 2，CI 要求它 exit 2，只投 owner 基建 + registry.npmjs.org，OIDC 无 NPM_TOKEN）；config 解析序无歧义（gp_* 零 `child_process`，socket/ledger 路径守卫 abs+符号链接物理+大小写折叠，install.sh 单一 `INSTALL_ROOT` env-wins）。2 条 P2（npm 通道只 `dist.integrity` 不做产品签名且 `dist.integrity` 与 tarball 同信道）判维持现状（见下"决定"）。**我独立复核了 3 条否定性结论**（publish.ts exit 2 / fork-diff 交叉校验 / registry 展开 / 全仓 TLS 旁路零命中），均对得上字节。
+
+### 三、决定（本轮替你做的判断 → 依据 → 维持现状）
+
+- **fork 端 `zeroPlannedCoverage` hand-summed totals（kernel.ts:117-136）→ 维持现状**。它数的是**声明**（planned/unplanned 计数），从不判证据语义，不违"判定留 Swift"；构建出的 shape 在 format 前经 kernel 自己的 `DimensionContextSchema.parse` 回验，kernel totals 形状一变就大声拒；已有固定点测试钉住（`glasspane-compaction.test.ts:679-684`）。
+- **bin shim `cached` 路径不经四条 screen（bin/glasspane-harness:383）→ 维持现状**。`cached`=`bin/.glasspane-harness` 由安装器写进包自身目录、安装器已先过自己的 screen，且不可从植入的 node_modules 到达——它是唯一无再验的 exec 路径但边界自洽。
+- **fork-diff `:413` 冗余分支 → 维持现状（Info）**。逐桶 named diagnostics 在 `:400-412` 已做，`:413` 是无行为冗余，删它不修缺陷。
+- **npm 通道无产品签名（postinstall，两条 P2）→ 维持现状**。作者已自陈（`postinstall.mjs:328/337` 明说 tarball 无 client-enforced 签名、integrity 与字节同源），缓解为 pinned `registry.npmjs.org` TLS，且成功信息明说未验产品签名（不制造信心）。上一轮（CHANGELOG 0.15.17 条）已同判——npm 生态本身不提供 client-enforced 签名，真要产品签名只能走 curl 通道（那条已双验）。这不是"下一轮再看"，是判定：npm 通道的诚实边界就停在这里。
+
+### 四、上一轮遗留收口判定
+
+- **`gp-harness-orphan-20261010` / `gp-harness-sc5-fork-20261020`**：两笔远端分支均已不在（`git rev-parse` 报 `Needed a single revision`，`ls-remote --heads` 仅 `main`），其描述的修复**均已字节落地 main**——`verify-published.ts` 现读**安装后** manifest 的 `os`/`cpu`/`version`（`:355-382`，非自回显，本轮 `verify-published 0.15.26` 端到端跑通即证）；`providers.ts` 与 `registry-readiness.ts` 均在位。**判定：已落地，无遗留。**
+- **11-05 README license anchor**：fork README 标题已改 `## License and attribution` == `#license-and-attribution`，父仓 `DEFERRED_FINDINGS` 已清空（`[]`）。**判定：已落地。**
+
+### 五、发布态与端到端
+
+split main（`harness/main` = `68033e0b`，tree `5b6825f6`）== trunk 子树 tree；v0.15.26 三格齐：tag `c3f56510`、Release 非草稿 6 资产带签名（`targetCommitish=2c277971`）、registry 三包 `--prefer-online` 均 0.15.26。**端到端 `verify-published 0.15.26` 全绿**（rc=0）：registry 可读、双平台包在版、装进临时前缀、两命令 `--version` 均 0.15.26、os/cpu gate 读安装后 manifest、registry integrity + provenance attestation 在、MCP SDK 补丁字节在、内嵌 web 被 serve。本轮零 fork 改动 ⇒ split main 已随 ledger 头推进（本条），不重切 tag、不发 npm；artifact 那格的 SYNCLOG lag 由下一号带走。
+
 ## 2026-12-11 · 零改动纯审查轮（不取号）—— v0.15.26 三格已齐，两路审查零需修项
 
 ### 〇、本轮性质与号是怎么花的
