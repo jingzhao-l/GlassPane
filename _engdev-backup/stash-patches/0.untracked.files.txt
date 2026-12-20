@@ -1,0 +1,10 @@
+engine/Sources/GlassPaneEngine/LocalArchive.swift
+engine/Sources/glasspane-settings/ApprovalsTabView.swift
+engine/Sources/glasspane-settings/ConsoleModel.swift
+engine/Sources/glasspane-settings/ConsoleRootView.swift
+engine/Sources/glasspane-settings/ConsoleTheme.swift
+engine/Sources/glasspane-settings/EvidenceTabView.swift
+engine/Sources/glasspane-settings/ProjectsTabView.swift
+engine/Tests/GlassPaneEngineTests/LocalArchiveTests.swift
+engine/Tests/GlassPaneEngineTests/ProjectRegistryIsolationTests.swift
+"specs/GlassPane_Audit_2026-09-22_\345\205\250\351\207\217\345\256\241\346\237\245\344\270\216UI\350\277\255\344\273\243.md"

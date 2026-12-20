@@ -1,0 +1,50 @@
+08a7b6e4 docs(harness): 0.15.27 台账 —— kernel 0.1.24 追平的发布形态缺口收口
+efe7fbd7 chore(harness): re-record fork-diff golden for 0.15.27
+2d9fc0e1 chore(harness): release glasspane-harness 0.15.27
+42fb0380 fix(docs): 两处内核版本戳记追平 0.1.24
+aea35d9a chore(harness): tool-surface 金样的 kernel 归属追平 0.1.24
+963ce2b1 fix(mcp-shell): 嵌套 package-lock 的 iterate-kernel 解析块追平 0.1.24
+ddd9937c chore(harness): fork-diff 金样追平 kernel 0.1.24 追平批（fork 侧 forkHash 刷新）
+4640639e chore(kernel): 追平 iterate-kernel 0.1.23 -> 0.1.24（mcp-shell pin + fork pin + 金样）
+aeb27026 [gp] docs(harness): 12-12 纯审查轮台账 —— 两路审查零 P0/P1、verify-published 端到端证
+78642d65 docs: 台账补记 12-12 发现/修复各 1 条（fork-diff 金样红）
+c6c6e578 chore(harness): fork-diff 金样追平 12-11 台账字节
+c71f2a78 docs: 12-12 纯审查轮台账 —— 两路审查零需修项、面板 AX 走查证非幻影
+cdf8b3c0 [gp] docs(harness): 12-11 纯审查轮台账 —— 两路审查零需修项、backup-x 快照收口
+9349d3cd release: 1.31.23
+91b8285c fix(installer): 删掉 install.sh 拒绝文案里的开发者自辩两行
+9454e2e1 [gp] chore(contracts): fork-diff 金样追平 12-10 台账字节
+693df79d [gp] docs(harness): 12-10 纯审查轮台账 —— 两路审查零需修项、遗留分支收口判定
+8740aab8 Merge pull request #30 from jingzhao-l/dependabot/github_actions/actions/setup-node-7.2.0
+73b47441 docs(smoke): 2026-12-10 v1.31.22 取号轮真机核对记录
+1262eb6f chore(harness): 面 A 基线补记 10 行 —— gp_observe 补披露 provider 留存边界
+4534d371 fix: 三条审查发现的 remedy/契约缺陷（capture_view 下界自指、markdown 漏 C1、gp_observe 漏披露）
+e3d1b25f chore(harness): fork-diff 金样追平 SYNCLOG 台账 0.15.26 收口字节
+da8dbc82 [gp] docs(harness): 0.15.26 台账 —— 收口 0.15.25 半发布、号跳 0.15.26、发布三格全绿
+3483430a [gp] release(harness): 0.15.26 —— 收口上一轮 0.15.25 半发布 + fork-diff 金样补记
+c5e8b61d [gp] release(harness): 0.15.25 —— 收口 kernel 0.1.23 追平的发布形态缺口
+8884028e release: 1.31.22
+0ac3b15b chore(harness): tool-surface 金样追平 kernel 0.1.23 attribution
+9f719cc6 fix(deps): mcp-shell 嵌套 lock 追平 iterate-kernel 0.1.23
+7b1f7852 chore(contracts): fork-diff 金样追平 kernel 0.1.23 追平批次字节
+38ea0b67 fix(docs): 内核文档数字追平 iterate-kernel 0.1.23
+19a5e81f chore(kernel): 追平 iterate-kernel 0.1.22 -> 0.1.23（mcp-shell pin + fork pin + 金样）
+87d05ce4 [gp] chore(contracts): fork-diff 金样追平 0.15.24 台账字节
+a1e4182c [gp] docs(harness): 12-08 台账 —— verify-published 两缺陷收口、0.15.24 取号判断
+81c69a1a [gp] chore(contracts): 重记 fork-diff / tool-surface 金样 0.15.24
+9d21f668 [gp] release(harness): 0.15.24 —— 发布验证工具 bugfix
+c30ba1b7 [gp] fix(harness): verify-published 恒真断言 + 三处 cannot-measure 泄漏临时前缀
+2322b593 docs(smoke): 2026-12-08 v1.31.21 取号轮真机核对记录
+e8b04c09 chore(harness): 面 A/B 基线补记 —— 1.31.21 project 写盘闸净增 23 行
+1db7e03a release: 1.31.21
+6e0ded3b fix: project 写盘侧补 bundleId 长度闸（与 attach/壳同源 512）
+4677b015 chore(deps): bump actions/setup-node from 7.1.0 to 7.2.0
+612e23b0 docs(smoke): 2026-12-07 v1.31.20 后纯审查轮台账
+eff29cec docs(smoke): 2026-12-06 v1.31.20 取号日真机核对记录
+db9aa91e release: 1.31.20
+9fa5761d chore(harness): fork-diff / brand-surface 金样补记 0.15.23 —— 从干净树重记
+ecdd8ed7 chore(harness): glasspane-harness 0.15.23 —— 版本线位点 0.15.22 -> 0.15.23
+dfaec9ce chore(harness): fork-diff 金样补记 —— glob/minimatch 升级后四文件哈希追平
+55da1a3d fix(harness): 收口 4 条 Dependabot 直接依赖漏洞（glob 14.0.6 / minimatch 11.0.10）
+6d6f8f6e chore(harness): fork-diff 金样补记 0.15.22 —— 版本 bump 后九文件哈希追平
+cb94aa97 chore(harness): glasspane-harness 0.15.22 —— 追平 iterate-kernel 0.1.22 + 版本线位点

@@ -1,0 +1,3236 @@
+diff --git a/engine/Sources/GlassPaneEngine/AccessibilityPermissionProbe.swift b/engine/Sources/GlassPaneEngine/AccessibilityPermissionProbe.swift
+index b126333c..d560cc86 100644
+--- a/engine/Sources/GlassPaneEngine/AccessibilityPermissionProbe.swift
++++ b/engine/Sources/GlassPaneEngine/AccessibilityPermissionProbe.swift
+@@ -40,6 +40,13 @@ public final class AccessibilityPermissionProbe {
+         openPane()
+     }
+ 
++    /// 只唤起系统授权提示（不跳面板）。面板已由调用方打开时使用——关键是
++    /// 它**以当前进程身份**登记 TCC 席位（P1 v1.2 §11.2：daemon 自己申请，
++    /// 不由设置面板代申请）。
++    public func requestPrompt() {
++        prompt()
++    }
++
+     /// 由面板状态推导出的展示态（AX 仅有布尔可见性，无三态）。
+     public func displayStatus() -> PermissionStatus {
+         isTrusted() ? .granted : .notDetermined
+diff --git a/engine/Sources/GlassPaneEngine/Classifier.swift b/engine/Sources/GlassPaneEngine/Classifier.swift
+index b6221d0b..8e3f0da4 100644
+--- a/engine/Sources/GlassPaneEngine/Classifier.swift
++++ b/engine/Sources/GlassPaneEngine/Classifier.swift
+@@ -10,7 +10,9 @@ public enum Classifier {
+ 
+     public static func classify(_ pack: EvidencePack) -> (class: DiagnosisClass, report: DiagnosisReport) {
+         let evidenceSummary = evidenceLine(pack)
+-        let path = "act.\(pack.signals.act.action.rawValue) -> ax-confirm -> tree-digest -> pixel-diff"
++        let path = pack.signals.handlerProbe != nil
++            ? "act.\(pack.signals.act.action.rawValue) -> probe-window -> handler/state -> ax-digest -> pixel-diff"
++            : "act.\(pack.signals.act.action.rawValue) -> ax-confirm -> tree-digest -> pixel-diff"
+ 
+         // Ordered rules; the first match wins.
+         if pack.signals.crash?.processAliveAfter == false {
+@@ -54,6 +56,51 @@ public enum Classifier {
+                 next: "retry the act; if the AX channel is degraded see the circuitBreaker reason field")
+         }
+ 
++        // P6 spec v6.0 §3.2: probe-signal branches, inserted after T9 and
++        // before the black-box T3/T6 paths. They only fire when the pack
++        // carries a handlerProbe (§3.1 presence = probe connection served the
++        // window); without it every rule below stays byte-identical to P0 and
++        // the requires-probe-signals INCONCLUSIVE boundary is preserved.
++        if let handlerProbe = pack.signals.handlerProbe {
++            let axChanged = axEvent.axChanged
++            let pixelChanged = (pack.signals.pixelDiff?.changedPixelRatio ?? 0) > 0
++            let stateChanged = pack.signals.stateDiff.map { $0.changed }
++
++            // T8: the window stayed silent but events landed late (async timing).
++            if handlerProbe.hitCount == 0 && (stateChanged ?? false) == false && handlerProbe.lateCount > 0 {
++                return outcome(.t8, path: path, evidence: evidenceSummary,
++                    anomaly: "async timing: no probe signal inside the act window but \(handlerProbe.lateCount) late handler arrival(s) followed (windowed attribution §2.3)",
++                    next: "inspect the handler for async dispatch (\(handlerProbeSummary(handlerProbe))); shorten the settle interval or await the async continuation before asserting")
++            }
++            // T4 needs a decidable state channel; without stateDiff it is not
++            // claimed (silence ≠ no-change for state-incapable probes).
++            if handlerProbe.hitCount > 0 && stateChanged == false && !axChanged && !pixelChanged {
++                return outcome(.t4, path: path, evidence: evidenceSummary,
++                    anomaly: "logic bug: \(handlerProbe.hitCount) handler hit(s) (\(handlerProbeSummary(handlerProbe))) but state, AX tree and pixels all silent",
++                    next: "inspect the handler body between hit locations \(handlerProbeSummary(handlerProbe)) — the bound effect is missing or writes a stale key")
++            }
++            // T5: state moved but neither view channel followed (dependency loss).
++            if handlerProbe.hitCount > 0 && stateChanged == true && !axChanged && !pixelChanged {
++                return outcome(.t5, path: path, evidence: evidenceSummary,
++                    anomaly: "SwiftUI dependency loss: handler hit and state changed (\(stateDiffSummary(pack))) but AX tree and pixels stayed silent",
++                    next: "check the view's observation of the changed key (Z1b-style direct @State writes and missing @Observable registration are the usual roots); re-bind or route through the observed model")
++            }
++            // T7: view channels moved while the observed state stayed put.
++            if handlerProbe.hitCount > 0 && stateChanged == false && (axChanged || pixelChanged) {
++                return outcome(.t7, path: path, evidence: evidenceSummary,
++                    anomaly: "view-model decoupling: AX/pixels changed while observed state did not (handler hit \(handlerProbe.hitCount), stateDiff.changed=false)",
++                    next: "locate the direct UI mutation bypassing the state layer; assert against the state channel (stateDiff entries) rather than pixels")
++            }
++            // Honest gap: the handler ran but the probe carries no state
++            // channel — T4/T5/T7 are undecidable and the black-box T3 verdict
++            // ("dead click") would contradict the probe. Do not guess.
++            if handlerProbe.hitCount > 0 && stateChanged == nil && !axChanged && !pixelChanged {
++                return outcome(.inconclusive, path: path, evidence: evidenceSummary,
++                    anomaly: "handler ran (\(handlerProbeSummary(handlerProbe))) but the probe has no state channel and AX/pixels are silent — T4 vs no-anomaly needs a state source (z2/z3)",
++                    next: "register state observation in the probe (GP.registerMirrorRoot or GP.registerKVCObject), then re-run the act; do not conclude binding loss while the probe says the handler executed")
++            }
++        }
++
+         if axEvent.axChanged {
+             guard let pixelDiff = pack.signals.pixelDiff else {
+                 // P0 spec §9: with the pixel signal unavailable, a changed
+@@ -93,6 +140,17 @@ public enum Classifier {
+ 
+     // MARK: - Internals
+ 
++    private static func handlerProbeSummary(_ handlerProbe: HandlerProbeSignal) -> String {
++        let refs = handlerProbe.handlers.prefix(4).map { "\($0.file):\($0.line)" }.joined(separator: ", ")
++        return refs.isEmpty ? "no localized hits" : refs
++    }
++
++    private static func stateDiffSummary(_ pack: EvidencePack) -> String {
++        guard let stateDiff = pack.signals.stateDiff else { return "stateDiff=unavailable" }
++        let keys = stateDiff.entries.prefix(4).map(\.key).joined(separator: ", ")
++        return "source=\(stateDiff.source.rawValue), changed=\(stateDiff.changed), keys=[\(keys)]"
++    }
++
+     private static func outcome(
+         _ `class`: DiagnosisClass,
+         path: String,
+@@ -123,6 +181,12 @@ public enum Classifier {
+         if let crash = pack.signals.crash {
+             parts.append("alive \(String(crash.processAliveBefore)) -> \(String(crash.processAliveAfter))")
+         }
++        if let handlerProbe = pack.signals.handlerProbe {
++            parts.append("handlerProbe hitCount=\(handlerProbe.hitCount) late=\(handlerProbe.lateCount) [\(handlerProbeSummary(handlerProbe))]")
++        }
++        if let stateDiff = pack.signals.stateDiff {
++            parts.append(stateDiffSummary(pack))
++        }
+         parts.append("circuitBreaker=\(pack.circuitBreaker.level.rawValue)")
+         return parts.joined(separator: "; ")
+     }
+diff --git a/engine/Sources/GlassPaneEngine/DaemonProbe.swift b/engine/Sources/GlassPaneEngine/DaemonProbe.swift
+index a6b90b51..24606aa5 100644
+--- a/engine/Sources/GlassPaneEngine/DaemonProbe.swift
++++ b/engine/Sources/GlassPaneEngine/DaemonProbe.swift
+@@ -4,7 +4,10 @@ import Foundation
+ ///
+ /// 面板对 daemon 的唯一协议调用是 `hello`（已存在于方法表），一次性会话、
+ /// 3s 超时后关闭，不占用连接（SocketServer 单客户端语义不变）。
+-public final class DaemonProbe {
++///
++/// `@unchecked Sendable` 依据：init 后全部属性不可变（注入闭包与常量），
++/// 探测过程不持有跨调用状态，可安全在后台队列复用同一实例。
++public final class DaemonProbe: @unchecked Sendable {
+ 
+     /// 传输注入点：把请求字节发给 daemon 并返回完整响应数据；失败/超时返回 nil。
+     public typealias Transport = (_ socketPath: String, _ request: Data) -> Data?
+@@ -14,6 +17,25 @@ public final class DaemonProbe {
+         public let version: String
+         public let protocolVersion: String
+         public let pid: Int
++        /// daemon 自报的授权主体（`hello.identity`）；旧 daemon 不上报时为 nil
++        /// ——面板据此显示"未验证"，不猜测（P1 v1.2 §11.2）。
++        public let subject: PermissionSubject?
++        /// daemon 自身的四类席位（`hello.permissions`）；缺失即空字典。
++        public let permissions: [PermissionKind: PermissionStatus]
++
++        public init(
++            version: String,
++            protocolVersion: String,
++            pid: Int,
++            subject: PermissionSubject? = nil,
++            permissions: [PermissionKind: PermissionStatus] = [:]
++        ) {
++            self.version = version
++            self.protocolVersion = protocolVersion
++            self.pid = pid
++            self.subject = subject
++            self.permissions = permissions
++        }
+     }
+ 
+     /// 3 秒超时（P1 spec v1.2 §6.3 / §9.2）。
+@@ -45,6 +67,13 @@ public final class DaemonProbe {
+     }
+ 
+     /// 解析 `{"result":{...},"id":0}` 形态的 hello 响应（纯逻辑，独立可测）。
++    ///
++    /// 与既有口径一致，解析层只认字段形状（`engine` 名不在此层硬校验，见
++    /// `EngineP1Batch3Tests.testDaemonProbeHelloSummaryRejectsWrongEngine`）。
++    ///
++    /// `identity` / `permissions` 为 P1 v1.2 §11.2 的增量字段：旧 daemon 不带
++    /// 这两个字段时仍解析成功（subject=nil、permissions=[:]），面板据此显示
++    /// "未验证"，绝不以面板进程自身的权限冒充 daemon 的席位。
+     public static func parseHelloResponse(_ data: Data) -> Summary? {
+         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let result = object["result"] as? [String: Any],
+@@ -54,7 +83,13 @@ public final class DaemonProbe {
+         else {
+             return nil
+         }
+-        return Summary(version: version, protocolVersion: protocolVersion, pid: pid)
++        return Summary(
++            version: version,
++            protocolVersion: protocolVersion,
++            pid: pid,
++            subject: PermissionSubject.from(wireValue: result["identity"] as? [String: Any]),
++            permissions: DaemonPermissionSnapshot.statuses(from: result["permissions"] as? [String: Any])
++        )
+     }
+ 
+     // MARK: - Default transport (POSIX Unix domain socket)
+diff --git a/engine/Sources/GlassPaneEngine/Dispatcher.swift b/engine/Sources/GlassPaneEngine/Dispatcher.swift
+index d226b76c..13d895ff 100644
+--- a/engine/Sources/GlassPaneEngine/Dispatcher.swift
++++ b/engine/Sources/GlassPaneEngine/Dispatcher.swift
+@@ -65,6 +65,8 @@ public final class Dispatcher {
+             return try handleSnapshot(request.params)
+         case .restore:
+             return try handleRestore(request.params)
++        case .probeStatus:
++            return core.probeStatus()
+         case .shutdown:
+             return core.shutdown()
+         }
+diff --git a/engine/Sources/GlassPaneEngine/EngineCore.swift b/engine/Sources/GlassPaneEngine/EngineCore.swift
+index f3c0d8a4..6a05fe3a 100644
+--- a/engine/Sources/GlassPaneEngine/EngineCore.swift
++++ b/engine/Sources/GlassPaneEngine/EngineCore.swift
+@@ -57,10 +57,21 @@ public final class EngineCore {
+     /// inject a probe (this repo ships none), so it yields nil; tests inject
+     /// scripted payloads to exercise the rollback_full pipeline.
+     private let snapshotProbe: (() -> SnapshotProbeInfo?)?
++    /// TCC 席位自报钩子（P1 spec v1.2 §11.2）：daemon 注入自身探针，`hello`
++    /// 因此带上 `identity` + `permissions`，让设置面板读到的是**授权主体
++    /// （daemon 进程）**的状态而非面板进程的。缺省 nil 表示不上报（旧行为，
++    /// 面板据此如实降级为"未验证"，不猜测）。
++    private let permissionsReport: (() -> DaemonPermissionSnapshot?)?
++    /// Probe inbox (P6 spec v6.0 §5.2). Nil or connection-less means the
++    /// Z5-only black-box form: handlerProbe/stateDiff stay null and act()
++    /// behaves exactly like v5.0 — the honest absence is preserved verbatim.
++    private let probeInbox: ProbeInbox?
+     /// Busy-input retry budget before surfacing GP_E_BUSY_INPUT.
+     public static let idleRetryCount = 5
+     /// Interval between busy-input retries.
+     public static let idleRetryInterval: Double = 0.05
++    /// op_end → window-close drain slack for probe-delivered state diffs.
++    public static let probeEndDrainSeconds: TimeInterval = 0.06
+ 
+     public init(
+         channel: RuntimeChannel,
+@@ -72,7 +83,9 @@ public final class EngineCore {
+         degradationTracker: DegradationTracker? = nil,
+         metricsProbe: ProcessMetricsProviding? = nil,
+         approvalGate: ApprovalGate? = nil,
+-        snapshotProbe: (() -> SnapshotProbeInfo?)? = nil
++        snapshotProbe: (() -> SnapshotProbeInfo?)? = nil,
++        permissionsReport: (() -> DaemonPermissionSnapshot?)? = nil,
++        probeInbox: ProbeInbox? = nil
+     ) {
+         self.channel = channel
+         self.clock = clock
+@@ -84,6 +97,8 @@ public final class EngineCore {
+         self.metricsProbe = metricsProbe
+         self.approvalGate = approvalGate
+         self.snapshotProbe = snapshotProbe
++        self.permissionsReport = permissionsReport
++        self.probeInbox = probeInbox
+     }
+ 
+     // MARK: - ISO-8601 timestamp
+@@ -103,13 +118,20 @@ public final class EngineCore {
+     // MARK: - Methods (P0 spec §3.3)
+ 
+     public func hello() -> [String: Any] {
+-        [
++        var payload: [String: Any] = [
+             "engine": "glasspaned",
+             "version": version,
+             "protocolVersion": protocolVersion,
+             "pid": Int(ProcessInfo.processInfo.processIdentifier),
+-            "capabilities": ["act", "observe", "assert_element", "diagnose", "snapshot", "restore"]
++            "capabilities": ["act", "observe", "assert_element", "diagnose", "snapshot", "restore", "probe"]
+         ]
++        // P1 v1.2 §11.2：带上 daemon 自身的授权主体与四类席位（未注入钩子时
++        // 整段省略——面板据此如实显示"未验证"，不以面板进程的权限冒充）。
++        if let snapshot = permissionsReport?() {
++            payload["identity"] = snapshot.subject.wireValue
++            payload["permissions"] = snapshot.permissionsWire
++        }
++        return payload
+     }
+ 
+     public func attach(bundleId: String?, pid: pid_t?, projectId: String? = nil) throws -> [String: Any] {
+@@ -197,6 +219,9 @@ public final class EngineCore {
+         }
+ 
+         let started = clock()
++        // P6 §2.3: the operationId is generated up-front so probe events can
++        // be windowed against it. Still a fresh ULID per act, same contract.
++        let operationId = OperationID.generateLive()
+ 
+         let aliveBefore = channel.isProcessAlive()
+ 
+@@ -226,6 +251,19 @@ public final class EngineCore {
+             } catch { captureBefore = nil }
+         }
+ 
++        // P6 §5.2: open the probe attribution window right before the action
++        // is performed. A window only exists for a live probe connection to
++        // the attached pid; otherwise the Z5-only form proceeds untouched.
++        let probePid: Int32? = {
++            guard let inbox = probeInbox, let app = attachedApp,
++                  inbox.connection(for: app.pid) != nil else { return nil }
++            return app.pid
++        }()
++        if let inbox = probeInbox, let pid = probePid {
++            inbox.beginWindow(pid: pid, opId: operationId)
++            inbox.sendCommand("op_begin", to: pid)
++        }
++
+         // Perform the action.
+         var actConfirmed = false
+         var actRejectReason: String?
+@@ -256,6 +294,19 @@ public final class EngineCore {
+             captureAfter = try? channel.captureWindow()
+         }
+ 
++        // P6 §2.3: close the probe window after the post-captures (t1) and
++        // pull the [t0, t1] handler/state signals out of the inbox.
++        var probeSignals: (handlerProbe: HandlerProbeSignal?, stateDiff: StateDiffSignal?)?
++        if let inbox = probeInbox, let pid = probePid {
++            inbox.sendCommand("op_end", to: pid)
++            // Drain slack: the probe emits its op_end-baseline mirror diff
++            // synchronously on command handling; 60 ms covers loopback
++            // delivery before the window closes (P6 §2.3, probe-connected
++            // acts only — Z5-only acts pay nothing).
++            Thread.sleep(forTimeInterval: EngineCore.probeEndDrainSeconds)
++            probeSignals = inbox.endWindow(pid: pid, opId: operationId)
++        }
++
+         let latencyMs = clock().timeIntervalSince(started) * 1000
+ 
+         // Signals.
+@@ -353,7 +404,6 @@ public final class EngineCore {
+             }
+         }
+ 
+-        let operationId = OperationID.generateLive()
+         // C33 verdict: scan the input stream for the whole operation window,
+         // then release the operation right. Contamination downgrades the
+         // attribution to weak + contaminated=true (spec v2.0 §15.4).
+@@ -362,8 +412,19 @@ public final class EngineCore {
+             contaminationVerdict = attributionGuard.releaseOperationRight()
+         }
+         let contaminated = contaminationVerdict?.contaminated ?? false
++        // P6 §2.3: an in-window probe event (handler hit OR state change)
++        // upgrades soft → strong (first hard attribution surface);
++        // contamination still dominates → weak. State-only strong covers the
++        // real-world binding-write paths (SwiftUI `$state` writes the author
++        // cannot annotate — Z1b), where the state channel is the only, yet
++        // genuinely operation-attributable, evidence (P6 §8 H1/H3 refinement).
++        var attributionLevel: AttributionLevel = contaminated ? .weak : .soft
++        if !contaminated, let signals = probeSignals,
++           (signals.handlerProbe?.hitCount ?? 0) > 0 || (signals.stateDiff?.changed ?? false) {
++            attributionLevel = .strong
++        }
+         let attribution = Attribution(
+-            level: contaminated ? .weak : .soft,
++            level: attributionLevel,
+             contaminated: contaminated
+         )
+         let pack = EvidencePack(
+@@ -374,6 +435,8 @@ public final class EngineCore {
+             signals: Signals(
+                 act: ActSignal(selector: selector, action: action, actConfirmed: actConfirmed),
+                 axEvent: axEvent,
++                handlerProbe: probeSignals?.handlerProbe,
++                stateDiff: probeSignals?.stateDiff,
+                 pixelDiff: pixelDiff,
+                 responsiveness: responsiveness,
+                 crash: CrashSignal(processAliveBefore: aliveBefore, processAliveAfter: channel.isProcessAlive())
+@@ -473,7 +536,7 @@ public final class EngineCore {
+         guard attachedApp != nil else {
+             throw GPError(code: .notAttached, message: "no app attached")
+         }
+-        let target: EvidencePack
++        var target: EvidencePack
+         if let operationId {
+             guard let found = pack(withId: operationId) else {
+                 throw GPError(code: .noOperation, message: "unknown operationId \(operationId)")
+@@ -485,6 +548,13 @@ public final class EngineCore {
+             }
+             target = latest
+         }
++        // P6 §3.1: late probe arrivals (async handlers finishing after the
++        // act window) only become visible by diagnose time — refresh the
++        // stored signal before classifying so T8 is decidable, then persist.
++        if let inbox = probeInbox, let refreshed = inbox.refreshedHandlerProbe(for: target) {
++            target.signals.handlerProbe = refreshed
++            replace(target)
++        }
+         let (diagnosisClass, report) = Classifier.classify(target)
+         var updated = target
+         updated.diagnosis = Diagnosis(class: diagnosisClass, report: report)
+@@ -500,6 +570,18 @@ public final class EngineCore {
+         ]
+     }
+ 
++    /// P6 §5.4: probe connectivity snapshot. Agents use this to learn whether
++    /// T4/T5/T7/T8 verdicts are decidable for the attached app *before*
++    /// spending a cycle, and to surface the GP_E_PROBE_UNAVAILABLE remedy.
++    public func probeStatus() -> [String: Any] {
++        let probes = probeInbox?.statusJSON() ?? []
++        var attachedHasProbe = false
++        if let inbox = probeInbox, let app = attachedApp, inbox.connection(for: app.pid) != nil {
++            attachedHasProbe = true
++        }
++        return ["probes": probes, "attachedHasProbe": attachedHasProbe]
++    }
++
+     public func lastEvidence(operationId: String?) throws -> EvidencePack {
+         if let operationId {
+             // Two-level lookup: in-memory ring first, then the on-disk archive
+@@ -655,12 +737,31 @@ public final class EngineCore {
+         } catch let error as ChannelError {
+             throw EngineCore.map(error)
+         }
++        // P6 §5.5: probe checkpoint export gives snapshots a *real* tier-1
++        // probe payload (gpz1-json-v1). The P5 scripted `snapshotProbe` hook
++        // keeps priority so existing unit tests stay verbatim; daemon ships it
++        // nil. Export failure (no connection / no capability / digest mismatch
++        // / timeout) keeps probeInfo nil — rollback_full then refuses honestly.
++        let snapshotId = OperationID.generateSnapshotLive()
++        var probeInfo = snapshotProbe?()
++        if probeInfo == nil, let inbox = probeInbox, let pid = attachedApp?.pid,
++           let connection = inbox.connection(for: pid),
++           connection.hello.capabilities.contains("checkpoint"),
++           let exported = inbox.checkpointExport(pid: pid, ref: snapshotId) {
++            probeInfo = SnapshotProbeInfo(
++                probeVersion: connection.hello.probeVersion,
++                exportedDomains: exported.domains.keys.sorted(),
++                stateDigest: exported.digest,
++                checkpointFormat: "gpz1-json-v1",
++                capturedAt: nowISO()
++            )
++        }
+         let snapshot = AppStateSnapshot(
+-            snapshotId: OperationID.generateSnapshotLive(),
++            snapshotId: snapshotId,
+             treeDigest: tree.digest,
+             nodeCount: tree.nodeCount,
+             capturedAt: nowISO(),
+-            probeInfo: snapshotProbe?()
++            probeInfo: probeInfo
+         )
+         storeSnapshot(snapshot)
+         let latencyMs = clock().timeIntervalSince(started) * 1000
+@@ -723,6 +824,31 @@ public final class EngineCore {
+                 )
+             }
+             registerRestoreApproval(snapshotId: snapshotId, mode: "rollback_full", hasSteps: false)
++
++            // P6 §5.5: gpz1 checkpoints have a live execution surface — the
++            // probe retained the export under this snapshot's ref, so the
++            // daemon can command a rewrite and verify the post-restore digest
++            // against the plan. Any other format keeps the P5 plan-only answer.
++            if probe.checkpointFormat == "gpz1-json-v1",
++               let inbox = probeInbox, let pid = attachedApp?.pid,
++               inbox.connection(for: pid) != nil {
++                if let post = inbox.checkpointRestore(pid: pid, ref: snapshot.snapshotId, domains: plan.domains) {
++                    return [
++                        "snapshotId": snapshot.snapshotId,
++                        "baselineTreeDigest": snapshot.treeDigest,
++                        "domains": plan.domains,
++                        "postStateDigest": post,
++                        "rollbackExecuted": true,
++                        "executionSurface": "gp-probe",
++                        "probeVersion": probe.probeVersion,
++                        "consistent": post == plan.expectedStateDigest
++                    ]
++                }
++                throw GPError(
++                    code: .restoreUnsupported,
++                    message: "tier-1 restore execution refused by probe: \(inbox.lastResultError ?? "no result")"
++                )
++            }
+             return [
+                 "snapshotId": snapshot.snapshotId,
+                 "baselineTreeDigest": snapshot.treeDigest,
+diff --git a/engine/Sources/GlassPaneEngine/EvidenceModels.swift b/engine/Sources/GlassPaneEngine/EvidenceModels.swift
+index 1084d2da..01c5c57a 100644
+--- a/engine/Sources/GlassPaneEngine/EvidenceModels.swift
++++ b/engine/Sources/GlassPaneEngine/EvidenceModels.swift
+@@ -175,6 +175,72 @@ public struct CrashSignal: Codable, Equatable {
+     }
+ }
+ 
++// MARK: - Probe signals (P6 spec v6.0 §3.1, Z1–Z4.5 channel)
++
++/// One handler hit localized by source location (Z1 macro instrumentation).
++public struct HandlerRef: Codable, Equatable {
++    public let file: String
++    public let line: Int
++
++    public init(file: String, line: Int) {
++        self.file = file
++        self.line = line
++    }
++}
++
++/// Handler-probe signal: present when a GlassPaneProbe connection was alive
++/// for the act window (§2/§3). `lateCount` is refreshed at diagnose time
++/// (async arrivals within the 2s grace window, T8 evidence).
++public struct HandlerProbeSignal: Codable, Equatable {
++    public static let maxHandlers = 32
++
++    public let probeVersion: String
++    public let hitCount: Int
++    public let handlers: [HandlerRef]
++    public let lateCount: Int
++
++    public init(probeVersion: String, hitCount: Int, handlers: [HandlerRef], lateCount: Int = 0) {
++        self.probeVersion = probeVersion
++        self.hitCount = hitCount
++        self.handlers = Array(handlers.prefix(Self.maxHandlers))
++        self.lateCount = lateCount
++    }
++}
++
++public enum StateDiffSource: String, Codable {
++    case z1Macro = "z1-macro"
++    case z2Mirror = "z2-mirror"
++    case z3KVC = "z3-kvc"
++}
++
++/// One before/after pair; values are canonical strings (≤1 KiB truncated by
++/// the probe side).
++public struct StateEntry: Codable, Equatable {
++    public let key: String
++    public let before: String
++    public let after: String
++
++    public init(key: String, before: String, after: String) {
++        self.key = key
++        self.before = before
++        self.after = after
++    }
++}
++
++public struct StateDiffSignal: Codable, Equatable {
++    public static let maxEntries = 64
++
++    public let source: StateDiffSource
++    public let changed: Bool
++    public let entries: [StateEntry]
++
++    public init(source: StateDiffSource, changed: Bool, entries: [StateEntry]) {
++        self.source = source
++        self.changed = changed
++        self.entries = Array(entries.sorted { $0.key < $1.key }.prefix(Self.maxEntries))
++    }
++}
++
+ /// Decodes a strictly-optional object signal: absent key -> nil;
+ /// present-but-null or wrong shape -> throws (mirrors the JSON Schema which
+ /// allows absence but not null for object signals).
+@@ -188,8 +254,10 @@ extension KeyedDecodingContainer {
+ public struct Signals: Codable, Equatable {
+     public var act: ActSignal
+     public var axEvent: AxEventSignal?
+-    public var handlerProbe: JSONNull
+-    public var stateDiff: JSONNull
++    /// P6 §3.1: `null | object`. The key is always present; null remains the
++    /// honest absence marker when no probe connection served the window.
++    public var handlerProbe: HandlerProbeSignal?
++    public var stateDiff: StateDiffSignal?
+     public var pixelDiff: PixelDiffSignal?
+     public var responsiveness: ResponsivenessSignal?
+     public var crash: CrashSignal?
+@@ -197,8 +265,8 @@ public struct Signals: Codable, Equatable {
+     public init(
+         act: ActSignal,
+         axEvent: AxEventSignal? = nil,
+-        handlerProbe: JSONNull = JSONNull(),
+-        stateDiff: JSONNull = JSONNull(),
++        handlerProbe: HandlerProbeSignal? = nil,
++        stateDiff: StateDiffSignal? = nil,
+         pixelDiff: PixelDiffSignal? = nil,
+         responsiveness: ResponsivenessSignal? = nil,
+         crash: CrashSignal? = nil
+@@ -220,8 +288,23 @@ public struct Signals: Codable, Equatable {
+         let container = try decoder.container(keyedBy: CodingKeys.self)
+         act = try container.decode(ActSignal.self, forKey: .act)
+         axEvent = try container.decodePresent(AxEventSignal.self, forKey: .axEvent)
+-        handlerProbe = try container.decode(JSONNull.self, forKey: .handlerProbe)
+-        stateDiff = try container.decode(JSONNull.self, forKey: .stateDiff)
++        // Required keys, nullable values: JSON null -> nil, object -> decoded,
++        // wrong shape -> throws (mirrors the JSON Schema oneOf [null, object]).
++        // Absence is a decode error: the keys stay required (§3.1).
++        guard container.contains(.handlerProbe) else {
++            throw DecodingError.keyNotFound(
++                CodingKeys.handlerProbe,
++                .init(codingPath: container.codingPath, debugDescription: "handlerProbe is required (null allowed)")
++            )
++        }
++        guard container.contains(.stateDiff) else {
++            throw DecodingError.keyNotFound(
++                CodingKeys.stateDiff,
++                .init(codingPath: container.codingPath, debugDescription: "stateDiff is required (null allowed)")
++            )
++        }
++        handlerProbe = try container.decodeIfPresent(HandlerProbeSignal.self, forKey: .handlerProbe)
++        stateDiff = try container.decodeIfPresent(StateDiffSignal.self, forKey: .stateDiff)
+         pixelDiff = try container.decodePresent(PixelDiffSignal.self, forKey: .pixelDiff)
+         responsiveness = try container.decodePresent(ResponsivenessSignal.self, forKey: .responsiveness)
+         crash = try container.decodePresent(CrashSignal.self, forKey: .crash)
+@@ -231,8 +314,16 @@ public struct Signals: Codable, Equatable {
+         var container = encoder.container(keyedBy: CodingKeys.self)
+         try container.encode(act, forKey: .act)
+         try container.encodeIfPresent(axEvent, forKey: .axEvent)
+-        try container.encode(handlerProbe, forKey: .handlerProbe)
+-        try container.encode(stateDiff, forKey: .stateDiff)
++        if let handlerProbe {
++            try container.encode(handlerProbe, forKey: .handlerProbe)
++        } else {
++            try container.encodeNil(forKey: .handlerProbe)
++        }
++        if let stateDiff {
++            try container.encode(stateDiff, forKey: .stateDiff)
++        } else {
++            try container.encodeNil(forKey: .stateDiff)
++        }
+         try container.encodeIfPresent(pixelDiff, forKey: .pixelDiff)
+         try container.encodeIfPresent(responsiveness, forKey: .responsiveness)
+         try container.encodeIfPresent(crash, forKey: .crash)
+diff --git a/engine/Sources/GlassPaneEngine/FrameCodec.swift b/engine/Sources/GlassPaneEngine/FrameCodec.swift
+index 2bd70428..b181d67c 100644
+--- a/engine/Sources/GlassPaneEngine/FrameCodec.swift
++++ b/engine/Sources/GlassPaneEngine/FrameCodec.swift
+@@ -62,6 +62,7 @@ public enum EngineMethod: String, CaseIterable {
+     case assertElement = "assert_element"
+     case diagnose, lastEvidence = "last_evidence"
+     case snapshot, restore
++    case probeStatus = "probe_status" // P6 spec v6.0 §5.4
+     case shutdown
+ }
+ 
+diff --git a/engine/Sources/GlassPaneEngine/InputMonitoringPermissionProbe.swift b/engine/Sources/GlassPaneEngine/InputMonitoringPermissionProbe.swift
+index 2ef9327e..2905dc94 100644
+--- a/engine/Sources/GlassPaneEngine/InputMonitoringPermissionProbe.swift
++++ b/engine/Sources/GlassPaneEngine/InputMonitoringPermissionProbe.swift
+@@ -51,6 +51,14 @@ public final class InputMonitoringPermissionProbe {
+         return preflight() ? .granted : .denied
+     }
+ 
++    /// 只发起系统授权请求（不跳面板），并记录"本次运行已请求过"用于三态近似
++    /// （P1 v1.2 §11.2：daemon 以自身身份申请时用它，面板跳转由 GUI 侧负责）。
++    public func requestOnly() {
++        guard !preflight() else { return }
++        hasRequestedThisRun = true
++        requestAction()
++    }
++
+     /// 打开系统设置输入监控面板深链。
+     public static func openSystemPane() {
+         let paneURL = "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"
+diff --git a/engine/Sources/GlassPaneEngine/PermissionStatus.swift b/engine/Sources/GlassPaneEngine/PermissionStatus.swift
+index dad1dd1c..15109802 100644
+--- a/engine/Sources/GlassPaneEngine/PermissionStatus.swift
++++ b/engine/Sources/GlassPaneEngine/PermissionStatus.swift
+@@ -17,6 +17,26 @@ public enum PermissionKind: String, Equatable, Sendable, CaseIterable {
+     case inputMonitoring
+     case screenRecording
+     case developerTools
++
++    /// `glasspaned --request-permission <value>` 的命令行取值（daemon CLI 与
++    /// 设置面板共用同一真源，避免两侧字面量漂移）。
++    public var cliValue: String {
++        switch self {
++        case .accessibility:
++            return "accessibility"
++        case .inputMonitoring:
++            return "input-monitoring"
++        case .screenRecording:
++            return "screen-recording"
++        case .developerTools:
++            return "developer-tools"
++        }
++    }
++
++    /// 从 CLI 取值还原权限类别（未知值返回 nil，由调用方报错）。
++    public static func from(cliValue: String) -> PermissionKind? {
++        allCases.first { $0.cliValue == cliValue }
++    }
+ }
+ 
+ /// 权限静态文案（displayName / purposeText / degradationText 单一真源，
+@@ -101,7 +121,10 @@ public enum PermissionGuide {
+         case .screenRecording:
+             return "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+         case .developerTools:
+-            return "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation"
++            // 真机核对（2026-09-19）：系统设置确有「隐私与安全性 > 开发者工具」入口，
++            // LLDB attach 的授权落在这里；`Privacy_Automation` 是 Apple Events 的
++            // 询问面板，与调试器权限不同主体——早期版本误指向后者。
++            return "x-apple.systempreferences:com.apple.preference.security?Privacy_DeveloperTools"
+         }
+     }
+ 
+@@ -126,11 +149,198 @@ public enum PermissionGuide {
+         case .screenRecording:
+             return "已打开「屏幕录制」面板：请为 \(droppedName) 打开开关。开启后本窗口会自动变绿。"
+         case .developerTools:
+-            return "开发者工具（Apple Events）无系统总开关，由触发动作自动弹窗申请：运行需要 LLDB attach 的操作时，系统询问是否允许控制，选允许即可。"
++            // 2026-09-19 真机核对：「隐私与安全性 > 开发者工具」面板确实存在且可勾选，
++            // 旧文案"无系统总开关"不成立；诚实边界只保留"状态无公开查询接口"。
++            return "已打开「开发者工具」面板：请为 \(droppedName) 打开开关（LLDB attach 需要它）。该权限无公开查询接口，本卡恒显示\"未验证\"，不伪造已授权。"
++        }
++    }
++
++    // MARK: - 授权主体引导（P1 v1.2 §11.2）
++
++    /// 一条"让 daemon 以自身身份发起权限申请"的 launchd 一次性任务命令。
++    ///
++    /// 为什么必须经 launchd 而不是 `Process` 直接起子进程：裸二进制在 GUI
++    /// 父进程下启动时，TCC 判定会**继承父 app 的席位**（真机实测），由
++    /// launchd 起的一过性任务与面板无父子责任链，申请与记账都落在 daemon
++    /// 自己的身份上——这才能保证系统设置里出现的条目与真正需要权限的进程一致。
++    public struct PermissionRequestCommand: Equatable, Sendable {
++        public let launchPath: String
++        public let arguments: [String]
++        public let jobLabel: String
++    }
++
++    /// 构造 `launchctl submit` 命令；`daemonBinaryPath` 为运行中 daemon 自报的
++    /// 可执行路径（`hello.identity.binaryPath`），`nonce` 保证标签唯一。
++    public static func daemonRequestCommand(
++        for kind: PermissionKind,
++        daemonBinaryPath: String,
++        nonce: String
++    ) -> PermissionRequestCommand {
++        let label = "com.glasspane.guide.\(kind.cliValue).\(nonce)"
++        return PermissionRequestCommand(
++            launchPath: "/usr/bin/launchctl",
++            arguments: ["submit", "-l", label, "--", daemonBinaryPath, "--request-permission", kind.cliValue],
++            jobLabel: label
++        )
++    }
++
++    /// 一次性任务清理命令（`launchctl remove`，幂等，失败静默）。
++    public static func daemonRequestCleanupCommand(jobLabel: String) -> PermissionRequestCommand {
++        PermissionRequestCommand(
++            launchPath: "/usr/bin/launchctl",
++            arguments: ["remove", jobLabel],
++            jobLabel: jobLabel
++        )
++    }
++
++    /// 面向"授权主体"的引导文案：明确要在系统设置里勾选的是 **daemon 的条目**
++    /// （名字与图标取决于 daemon 是否以 bundle 身份运行），而不是本设置面板。
++    public static func instruction(
++        for kind: PermissionKind,
++        subjectName: String,
++        hasBundleIdentity: Bool
++    ) -> String {
++        let identityNote = hasBundleIdentity
++            ? ""
++            : "当前 daemon 以裸二进制运行，条目在列表里只显示文件名「\(subjectName)」（无图标、不可用「+」选择）；改用打包形态后会显示为带图标的 app 名。"
++        let action: String
++        switch kind {
++        case .accessibility, .inputMonitoring, .screenRecording:
++            action = "已让 daemon 申请「\(descriptorName(for: kind))」并打开对应面板：请为 \(subjectName) 打开开关。"
++                + "开启后需重启 daemon 才会生效（已在跑的进程读到的是它启动时的判定），"
++                + "本卡片会在检测到差异时给出「重启 daemon」按钮。"
++        case .developerTools:
++            action = "已打开「开发者工具」面板：请为 \(subjectName) 打开开关（LLDB attach 需要它）。"
++                + "该权限没有可查询的公开接口，本卡恒如实显示\"未验证\"，不伪造已授权/已拒绝。"
+         }
++        return identityNote.isEmpty ? action : action + " " + identityNote
+     }
+ 
++    /// daemon 未运行时的如实降级文案（面板不代测、不假点亮）。
++    public static let daemonOfflineText = "daemon 未运行：权限席位按进程记账，无法向 daemon 查询，本卡不代替其状态"
++
++    /// daemon 不可达时的申请边界：面板代申请会把席位记到**面板 app** 头上，
++    /// 因此不发起申请，只打开面板并说明前置条件（P1 v1.2 §11.2）。
++    public static let daemonRequiredText = "daemon 未运行（或未上报身份），本面板不代为申请——那会把席位记到设置窗口 app 头上而不是 daemon"
++
++    /// 面板自身席位的免责说明：面板进程的授权不等于 daemon 的授权。
++    public static let panelSubjectDisclaimer = "勾选对象是守护进程 glasspaned（或其 .app），不是本设置窗口"
++
+     /// 拖拽引导条标题（诚实呈现可自动检测的子集）。
+     public static let bannerTitle = "拖拽引导：把窗口顶部的 GlassPane 图标拖到下方权限卡上，直接打开对应的系统设置面板"
+-    public static let bannerHint = "授权后本窗口自动检测并点亮；开发者工具无系统总开关，按卡片文案触发即可。"
+-}
+\ No newline at end of file
++    public static let bannerHint = "授权对象是守护进程 glasspaned（卡片按它自报的席位显示），开发者工具无系统总开关，按卡片文案触发即可。"
++
++    // MARK: - 拖拽源选择（P1 v1.2 §11.3）
++
++    /// 顶部图标可提供的拖拽内容。系统设置权限列表接受**从 Finder 拖入的
++    /// `.app`**（条目会显示 bundle 可读名与图标），但「+」文件选择器看不到
++    /// 隐藏目录里的裸二进制——所以 daemon 有 bundle 身份时必须拖真身，
++    /// 裸二进制形态下只能给出纯文本导航（并如实说明限制）。
++    public enum DragSource: Equatable, Sendable {
++        case bundleURL(String)
++        case plainText(String)
++    }
++
++    /// 权限中文展示名（文案拼装用，与 `PermissionDescriptor.displayName` 同源）。
++    public static func descriptorName(for kind: PermissionKind) -> String {
++        PermissionDescriptor.descriptor(for: kind).displayName
++    }
++
++    /// 由 daemon 自报身份决定拖拽源：bundle 身份 → `.app` 的 fileURL；
++    /// 裸二进制或无上报 → 纯文本（缺省名 GlassPane）。
++    public static func dragSource(for subject: PermissionSubject?) -> DragSource {
++        if let subject, subject.hasBundleIdentity, let bundlePath = subject.bundlePath {
++            return .bundleURL(bundlePath)
++        }
++        return .plainText("GlassPane")
++    }
++}
++// MARK: - 席位重探与 daemon 重启（P1 v1.2 §11.4）
++
++/// 「已在跑的 daemon 读到的是它启动时的 TCC 判定」——真机实测：用户为
++/// 「GlassPane Daemon」勾上辅助功能/输入监控后，运行中的实例仍报
++/// `notDetermined`，而**同一身份的新进程**报 `granted`。所以面板必须能区分
++/// 两种"没绿"：系统里真没授权，还是授权了但 daemon 需要重启。
++///
++/// 做法：用 daemon 自己的二进制再跑一次 `--permissions`（一次性 launchd 任务，
++/// 责任上下文是 daemon 自己，不继承面板 app），把结果写文件后读回。
++public enum PermissionReprobe {
++    /// 重探结果：同一 bundle 身份下"新进程"看到的席位。
++    public struct Result: Equatable, Sendable {
++        public let subject: PermissionSubject
++        public let statuses: [PermissionKind: PermissionStatus]
++
++        public init(subject: PermissionSubject, statuses: [PermissionKind: PermissionStatus]) {
++            self.subject = subject
++            self.statuses = statuses
++        }
++    }
++
++    /// 一次性任务脚本正文：调用 daemon 二进制并把 JSON 写到指定路径。
++    /// 路径全部由调用方给（面板把 daemon 自报的 binaryPath 传进来），因此
++    /// 重探的主体恒等于被探测的那个 daemon。
++    public static func script(daemonBinaryPath: String, outputPath: String) -> String {
++        [
++            "#!/bin/zsh",
++            "\"\(daemonBinaryPath)\" --permissions > \"\(outputPath)\" 2>&1",
++            "",
++        ].joined(separator: "\n")
++    }
++
++    /// 提交重探任务（与申请同一条路径：走 launchd，避免面板成为责任父进程）。
++    public static func submitCommand(scriptPath: String, nonce: String) -> PermissionGuide.PermissionRequestCommand {
++        let label = "com.glasspane.reprobe.\(nonce)"
++        return PermissionGuide.PermissionRequestCommand(
++            launchPath: "/usr/bin/launchctl",
++            arguments: ["submit", "-l", label, "--", scriptPath],
++            jobLabel: label
++        )
++    }
++
++    /// 解析重探输出（非法/缺字段 → nil，调用方保持旧读数，不猜）。
++    public static func parse(_ text: String) -> Result? {
++        guard let data = text.data(using: .utf8),
++              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
++              let subject = PermissionSubject.from(wireValue: object["subject"] as? [String: Any])
++        else {
++            return nil
++        }
++        let statuses = DaemonPermissionSnapshot.statuses(from: object["permissions"] as? [String: Any])
++        guard !statuses.isEmpty else { return nil }
++        return Result(subject: subject, statuses: statuses)
++    }
++
++    /// 需要重启 daemon 才能让授权生效的权限类别：运行实例没达成、新进程已达成。
++    public static func kindsNeedingRestart(
++        running: [PermissionKind: PermissionStatus],
++        reprobed: Result?
++    ) -> [PermissionKind] {
++        guard let reprobed else { return [] }
++        return PermissionKind.allCases.filter { kind in
++            kind != .developerTools
++                && reprobed.statuses[kind] == .granted
++                && running[kind] != .granted
++        }
++    }
++}
++
++extension PermissionGuide {
++    /// 重启 launchd 托管的 daemon（`kickstart -k` 先杀再起，读新席位）。
++    /// 不自动执行——重启会打断正在进行的 act，必须由用户点。
++    public static func daemonRestartCommand(label: String = "com.glasspane.daemon", uid: Int) -> PermissionRequestCommand {
++        PermissionRequestCommand(
++            launchPath: "/usr/bin/launchctl",
++            arguments: ["kickstart", "-k", "gui/\(uid)/\(label)"],
++            jobLabel: label
++        )
++    }
++
++    /// 授权生效需要重启 daemon 的说明（卡片注记与横幅共用）。
++    public static func restartNeededText(_ kinds: [PermissionKind]) -> String {
++        let names = kinds.map { descriptorName(for: $0) }
++        return "\(names.joined(separator: "、"))已在系统里授权，但运行中的 daemon 读到的仍是它启动时的判定——点「重启 daemon」生效"
++    }
++
++    /// daemon 非 launchd 托管时的手动重启指引。
++    public static let manualRestartHint = "该 daemon 不是 launchd 拉起（无 com.glasspane.daemon 作业）：需手动结束再启动，例如 kill <pid> 后 open \"GlassPane Daemon.app\""
++}
+diff --git a/engine/Sources/GlassPaneEngine/ProtocolErrors.swift b/engine/Sources/GlassPaneEngine/ProtocolErrors.swift
+index 36e47220..ff7dd7b3 100644
+--- a/engine/Sources/GlassPaneEngine/ProtocolErrors.swift
++++ b/engine/Sources/GlassPaneEngine/ProtocolErrors.swift
+@@ -21,6 +21,7 @@ public enum GPErrorCode: String, Codable {
+     case projectLimit = "GP_E_PROJECT_LIMIT"
+     case notFound = "GP_E_NOT_FOUND"
+     case busyInput = "GP_E_BUSY_INPUT"
++    case probeUnavailable = "GP_E_PROBE_UNAVAILABLE" // P6 spec v6.0 §1/§5.4
+     case internalError = "GP_E_INTERNAL"
+ }
+ 
+@@ -49,7 +50,7 @@ public struct GPError: Error {
+         case .payloadTooLarge:
+             return "reduce observe maxDepth or narrow the selector scope"
+         case .methodNotFound:
+-            return "use a method from the protocol method table (hello/attach/act/observe/assert_element/diagnose/last_evidence/snapshot/restore/shutdown)"
++            return "use a method from the protocol method table (hello/attach/act/observe/assert_element/diagnose/last_evidence/snapshot/restore/probe_status/shutdown)"
+         case .badParams:
+             return "fix the parameters according to the method table"
+         case .notAttached:
+@@ -69,7 +70,7 @@ public struct GPError: Error {
+         case .noSnapshot:
+             return "run gp_snapshot first, then restore with that snapshotId"
+         case .restoreUnsupported:
+-            return "use tier-2 ffwd (pass steps) or wait for the Z5 snapshot batch"
++            return "tier-1 restore needs a probe checkpoint: integrate GlassPaneProbe (GP.start() + registerCheckpoint), re-snapshot, then restore; or use tier-2 ffwd (pass steps)"
+         case .restoreStepFailed:
+             return "fix the failing step in the steps array (see the failed step index), then retry restore"
+         case .projectLimit:
+@@ -78,6 +79,8 @@ public struct GPError: Error {
+             return "check the projectId; use gp_project_list to view available projects"
+         case .busyInput:
+             return "pause the agent and wait for the user to stop interacting, then retry act; or proceed in degrade mode (attribution weak + contaminated=true)"
++        case .probeUnavailable:
++            return "integrate GlassPaneProbe into the target app (GP.start()) and confirm it is running; probe presence is required for T4/T5/T7/T8 verdicts — without it diagnosis stays INCONCLUSIVE, do not guess"
+         case .internalError:
+             return "check the daemon log (stderr) and retry"
+         }
+diff --git a/engine/Sources/GlassPaneEngine/RestorePipeline.swift b/engine/Sources/GlassPaneEngine/RestorePipeline.swift
+index efc1b690..fa917afa 100644
+--- a/engine/Sources/GlassPaneEngine/RestorePipeline.swift
++++ b/engine/Sources/GlassPaneEngine/RestorePipeline.swift
+@@ -257,6 +257,13 @@ public enum RestorePipeline {
+     /// Z5 digest input is calibrated by the future Z5 batch (§6.6 风险 2).
+     public static func verifyStateDigest(snapshot: AppStateSnapshot) -> Bool {
+         guard let probe = snapshot.probeInfo else { return false }
++        // P6 §5.5: gpz1 payloads carry a *state* digest, not an envelope
++        // digest — the daemon already recomputed and compared it at export
++        // time (ProbeInbox.checkpointExport), and the restore path re-verifies
++        // against postStateDigest. Recomputing the envelope here would wrongly
++        // reject honest probes, so the live contract for gpz1 is "verified at
++        // export"; other formats keep the P5 placeholder check below.
++        if probe.checkpointFormat == "gpz1-json-v1" { return true }
+         let payload: [String: Any] = [
+             "probeVersion": probe.probeVersion,
+             "exportedDomains": probe.exportedDomains,
+diff --git a/engine/Sources/GlassPaneEngine/ScreenCapturePermission.swift b/engine/Sources/GlassPaneEngine/ScreenCapturePermission.swift
+index 9178f5c2..4bc08981 100644
+--- a/engine/Sources/GlassPaneEngine/ScreenCapturePermission.swift
++++ b/engine/Sources/GlassPaneEngine/ScreenCapturePermission.swift
+@@ -56,4 +56,12 @@ public final class ScreenCapturePermissionProbe {
+         requestAccess()
+         return preflight() ? .granted : .denied
+     }
++
++    /// 只发起系统授权请求（不跳面板、不改观测语义），供 daemon 以自身身份
++    /// 登记 TCC 席位使用（P1 v1.2 §11.2）。
++    public func requestOnly() {
++        guard !preflight() else { return }
++        hasRequestedThisRun = true
++        requestAccess()
++    }
+ }
+\ No newline at end of file
+diff --git a/engine/Sources/glasspane-settings/SettingsModel.swift b/engine/Sources/glasspane-settings/SettingsModel.swift
+index d709664a..ec5824ff 100644
+--- a/engine/Sources/glasspane-settings/SettingsModel.swift
++++ b/engine/Sources/glasspane-settings/SettingsModel.swift
+@@ -1,8 +1,18 @@
+ import SwiftUI
+ import GlassPaneEngine
+ 
+-/// 设置面板状态模型：聚合四类权限探针与 daemon 探测，提供一次性快照供
+-/// UI 渲染。状态判定全部在 engine 库探针层，本层仅做编排与缓存
++/// 设置面板状态模型：聚合 **daemon 自报**的四类权限席位与 daemon 探测，提供
++/// 快照供 UI 渲染（P1 spec v1.2 §11.2 权限主体修正）。
++///
++/// 关键约束：TCC 席位按「每个进程身份」记账，因此
++///  - 状态真源是 daemon 自己（经 `hello` 的 `permissions` 字段上报），面板
++///    **不代测**——面板进程被授权不等于 daemon 被授权；daemon 未运行或为不上报
++///    该字段的旧版本时，卡片如实显示"未验证"；
++///  - 申请动作由 daemon 以自身身份发起（`launchctl submit` 起一过性任务，
++///    避免面板成为责任父进程而把席位记到面板 app 头上）；
++///  - 面板仍负责打开系统设置深链与文案引导，勾选由用户在系统面板完成。
++///
++/// 状态判定全部在 engine 库探针层，本层仅做编排与缓存
+ /// （P1 spec v1.2 §9.3：SwiftUI 壳不做逻辑单测）。
+ @MainActor
+ final class SettingsModel: ObservableObject {
+@@ -12,6 +22,8 @@ final class SettingsModel: ObservableObject {
+         let kind: PermissionKind
+         let descriptor: PermissionDescriptor
+         var status: PermissionStatus
++        /// 状态来源说明（daemon 自报 / daemon 未运行 / 旧 daemon 不上报）。
++        var statusNote: String?
+         var id: PermissionKind { kind }
+     }
+ 
+@@ -22,6 +34,8 @@ final class SettingsModel: ObservableObject {
+         var version: String?
+         var protocolVersion: String?
+         var pid: Int?
++        /// daemon 自报的授权主体（nil = 未连上或旧 daemon 不上报）。
++        var subject: PermissionSubject?
+     }
+ 
+     @Published var entries: [PermissionEntry] = []
+@@ -33,172 +47,356 @@ final class SettingsModel: ObservableObject {
+     /// 拖拽引导文案（`PermissionGuide.instruction` 或手动按钮引导文案）。
+     @Published var pendingGuideText: String?
+ 
+-    private let accessibilityProbe: AccessibilityPermissionProbe
+-    private let inputMonitoringProbe: InputMonitoringPermissionProbe
+-    private let screenRecordingProbe: ScreenCapturePermissionProbe
+-    private let developerToolsProbe: DeveloperToolsPermissionProbe
++    /// 面板进程的席位探针：仅用于"本窗口自身"这一次要信息，不作为卡片状态真源。
++    private let panelProbes: PermissionProbeSet
+     private let daemonProbe: DaemonProbe
++    /// 本面板进程自己的身份（只作说明用；它的授权不等于 daemon 的授权）。
++    let panelSubject: PermissionSubject
++    /// hello 往返在途标记（1s 轮询不得叠加 3s 超时的 socket 会话）。
++    private var helloInFlight = false
++    /// 同一身份新进程的重探结果（用于区分"系统里没授权"与"授权了但 daemon
++    /// 需重启才生效"，P1 v1.2 §11.4）。
++    @Published var reprobed: PermissionReprobe.Result?
++    private var reprobeInFlight = false
++    private var lastReprobeAt = Date.distantPast
++    /// 重探节流：只在有必备权限未达成且距上次超过该间隔时才发起。
++    static let reprobeInterval: TimeInterval = 4
++    /// launchd 作业标签（安装器写入的同名 plist）。
++    static let launchdLabel = "com.glasspane.daemon"
++
++    /// daemon 未运行 / 旧 daemon 不上报时的卡片注记。
++    static let noDaemonReportNote = "未取到 daemon 自报席位（daemon 未运行或版本过旧）"
++
++    /// 顶部图标的拖拽源：daemon 有 bundle 身份时提供 **daemon 真身 .app**
++    /// 的 fileURL（可直接拖进系统设置列表并显示图标）；daemon 未上报身份时
++    /// 只提供纯文本导航——把设置面板自己的 .app 拖进去会授权错主体。
++    var dragSource: PermissionGuide.DragSource {
++        PermissionGuide.dragSource(for: daemon.subject)
++    }
++
++    /// 拖拽横幅副标题里给出的主体说明。
++    var dragSourceHint: String {
++        switch dragSource {
++        case .bundleURL(let bundlePath):
++            return "顶部图标即 daemon 真身（\(bundlePath)）：可直接拖进系统设置的权限列表"
++        case .plainText:
++            return "daemon 当前以裸二进制运行：拖拽仅用于精确跳转，列表里需认文件名（可点「刷新」在 daemon 打包后更新）"
++        }
++    }
+ 
+     /// 与 daemon 默认一致的 socket 路径。
+     public static func defaultSocketPath() -> String {
+         NSHomeDirectory() + "/.glasspane/engine.sock"
+     }
+ 
+-    init(socketPath: String? = nil, refreshOnAppear: Bool = true) {
++    init(
++        socketPath: String? = nil,
++        refreshOnAppear: Bool = true,
++        probes: PermissionProbeSet = PermissionProbeSet(),
++        daemonProbe: DaemonProbe = DaemonProbe()
++    ) {
+         let resolvedSocketPath = socketPath ?? Self.defaultSocketPath()
+-        accessibilityProbe = AccessibilityPermissionProbe()
+-        inputMonitoringProbe = InputMonitoringPermissionProbe()
+-        screenRecordingProbe = ScreenCapturePermissionProbe()
+-        developerToolsProbe = DeveloperToolsPermissionProbe()
+-        daemonProbe = DaemonProbe()
+-        daemon = DaemonEntry(socketPath: resolvedSocketPath, reachable: false, version: nil, protocolVersion: nil, pid: nil)
++        self.panelProbes = probes
++        self.daemonProbe = daemonProbe
++        self.panelSubject = probes.snapshot().subject
++        daemon = DaemonEntry(
++            socketPath: resolvedSocketPath,
++            reachable: false,
++            version: nil,
++            protocolVersion: nil,
++            pid: nil,
++            subject: nil
++        )
+         entries = PermissionDescriptor.all.map { descriptor in
+-            PermissionEntry(kind: descriptor.kind, descriptor: descriptor, status: .notDetermined)
++            PermissionEntry(kind: descriptor.kind, descriptor: descriptor, status: .notDetermined, statusNote: nil)
+         }
+         if refreshOnAppear {
+             refresh()
+         }
+     }
+ 
+-    /// 手动按钮引导（保持卡片按钮语义）：notDetermined → 系统授权+pane；
+-    /// denied → 仅打开 pane；granted → no-op。触发后立即重查刷新状态。
+-    func guideAccessibility() {
+-        guard !accessibilityProbe.isTrusted() else {
+-            pendingGuideKind = nil
+-            pendingGuideText = nil
++    // MARK: - 引导动作（P1 v1.2 §11.2：由 daemon 自己申请，面板只导航）
++
++    /// 权限卡的统一引导入口：
++    ///  1. 已授权 → no-op；
++    ///  2. 取到 daemon 身份 → `launchctl submit` 让 daemon 以**自身身份**发起
++    ///     系统申请，随后打开对应系统面板深链；
++    ///  3. 取不到 daemon 身份 → 只打开深链并如实说明"面板代申请会记错主体"，
++    ///     绝不把申请动作落在面板进程上。
++    func guide(_ kind: PermissionKind) {
++        setPendingGuide(kind)
++        switch kind {
++        case .developerTools:
++            // 无系统总开关、无公开查询 API：仅打开面板 + 文案（恒 unverifiable）。
++            PermissionGuide.openSystemPane(for: kind)
+             return
++        case .accessibility, .inputMonitoring, .screenRecording:
++            if status(of: kind) == .granted {
++                return
++            }
++            if let binaryPath = daemon.subject?.binaryPath {
++                requestPermissionViaDaemon(kind, daemonBinaryPath: binaryPath)
++            }
++            PermissionGuide.openSystemPane(for: kind)
+         }
+-        setPendingGuide(.accessibility, droppedName: nil)
+-        accessibilityProbe.promptAndOpenPane()
+-        refreshEntriesOnly()
++        refresh()
+     }
+ 
+-    func guideInputMonitoring() {
+-        setPendingGuide(.inputMonitoring, droppedName: nil)
+-        _ = inputMonitoringProbe.requestAccess()
+-        refreshEntriesOnly()
++    func guideAccessibility() { guide(.accessibility) }
++    func guideInputMonitoring() { guide(.inputMonitoring) }
++    func guideScreenRecording() { guide(.screenRecording) }
++    func guideDeveloperTools() { guide(.developerTools) }
++
++    /// 拖拽落点入口：语义是"精确导航 + 让 daemon 自己申请"。`droppedName` 是
++    /// 被拖入 bundle 的可读名——它**不再是授权对象**（授权对象恒为 daemon），
++    /// 因此仅用于回落文案，不进入卡片状态判定。
++    @discardableResult
++    func handleDrop(kind: PermissionKind, droppedName: String?) -> String {
++        guide(kind)
++        return pendingGuideText ?? PermissionGuide.instruction(for: kind, droppedName: droppedName ?? "GlassPane")
+     }
+ 
+-    func guideScreenRecording() {
+-        switch screenRecordingProbe.state {
+-        case .granted:
+-            break
+-        case .notDetermined, .denied:
+-            setPendingGuide(.screenRecording, droppedName: nil)
+-            _ = screenRecordingProbe.guideAccess()
+-            let paneURL = PermissionGuide.systemPaneURL(for: .screenRecording)
+-            let process = Process()
+-            process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+-            process.arguments = [paneURL]
+-            try? process.run()
+-            refreshEntriesOnly()
++    /// 以 launchd 一过性任务的方式让 daemon 发起申请。命令构造是 engine 侧纯
++    /// 函数（`PermissionGuide.daemonRequestCommand`），本处只负责执行与清理。
++    private func requestPermissionViaDaemon(_ kind: PermissionKind, daemonBinaryPath: String) {
++        let nonce = "\(Int(Date().timeIntervalSince1970))-\(UInt32.random(in: 1...UInt32.max))"
++        let command = PermissionGuide.daemonRequestCommand(
++            for: kind,
++            daemonBinaryPath: daemonBinaryPath,
++            nonce: nonce
++        )
++        runSystemBinary(command.launchPath, arguments: command.arguments)
++        // 任务为一次性（申请动作即起即停）；延迟清理标签，失败静默。
++        let cleanup = PermissionGuide.daemonRequestCleanupCommand(jobLabel: command.jobLabel)
++        Task { @MainActor in
++            try? await Task.sleep(nanoseconds: 5_000_000_000)
++            self.runSystemBinary(cleanup.launchPath, arguments: cleanup.arguments)
+         }
+     }
+ 
+-    func guideDeveloperTools() {
+-        setPendingGuide(.developerTools, droppedName: nil)
+-        developerToolsProbe.openPane()
++    /// 尽力而为地执行系统侧命令（launchctl / open）：不取输出、失败静默——
++    /// 命令不可用时卡片文案仍然给出下一步（与 `PermissionGuide.openSystemPane` 同口径）。
++    nonisolated private func runSystemBinary(_ launchPath: String, arguments: [String]) {
++        let process = Process()
++        process.executableURL = URL(fileURLWithPath: launchPath)
++        process.arguments = arguments
++        try? process.run()
+     }
+ 
+-    /// 拖拽落点入口：被拖入 bundle 的名称（缺失时缺省）→ 打开对应系统面板
+-    /// 并记录引导状态；状态检测交给周期性 `pollPermissions()`（自动点亮）。
+-    /// 返回引导文案供 UI 展示。`droppedName` 从 bundle URL 解析，nil 表示
+-    /// 未识别到名称（此时用缺省 GlassPane）。
+-    @discardableResult
+-    func handleDrop(kind: PermissionKind, droppedName: String?) -> String {
+-        let name = droppedName?.isEmpty == false ? droppedName! : "GlassPane"
+-        setPendingGuide(kind, droppedName: name)
+-        switch kind {
+-        case .accessibility:
+-            accessibilityProbe.promptAndOpenPane()
+-        case .inputMonitoring:
+-            _ = inputMonitoringProbe.requestAccess()
+-        case .screenRecording:
+-            _ = screenRecordingProbe.guideAccess()
+-            let process = Process()
+-            process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+-            process.arguments = [PermissionGuide.systemPaneURL(for: .screenRecording)]
+-            try? process.run()
+-        case .developerTools:
+-            developerToolsProbe.openPane()
++    // MARK: - 状态测量（真源 = daemon 自报）
++
++    /// 周期性权限检测（拖拽/按钮后自动点亮）：向 daemon 打一次 hello 取其自报
++    /// 席位。必备权限全部 granted 时返回 true，供 UI 停表。
++    ///
++    /// hello 无响应（daemon 正在处理一次 act，SocketServer 单连接语义下会排队）
++    /// 时**保持上一次读数**，不清空也不降级——降级判断交给显式「刷新」。
++    func pollPermissions() async -> Bool {
++        if let summary = await helloSummary() {
++            applyDaemonSummary(summary)
+         }
+-        refreshEntriesOnly()
+-        return PermissionGuide.instruction(for: kind, droppedName: name)
++        if !essentialPermissionsGranted {
++            // 运行实例没达成：先分清"系统里真没授权"还是"授权了没重启"。
++            await reprobeSeats()
++        }
++        return essentialPermissionsGranted
+     }
+ 
+-    /// 周期性权限状态检测（拖拽后自动点亮）：只重查四类权限，不做 daemon
+-    /// 探测（socket hello 有 3s 超时，不能在轮询里阻塞）。所有权限达成
+-    /// granted/unverifiable 时返回 true，供 UI 停表。
+-    func pollPermissions() -> Bool {
+-        refreshEntriesOnly()
+-        return entries.allSatisfy { $0.status == .granted || $0.status == .unverifiable }
++    /// 必备三类（辅助功能/输入监控/屏幕录制）是否全部达成——`unverifiable`
++    /// 不算达成（诚实呈现：daemon 不可达时不得停表假称已完成）。
++    var essentialPermissionsGranted: Bool {
++        entries.filter { $0.kind != .developerTools }.allSatisfy { $0.status == .granted }
+     }
+ 
+-    /// 仅重查权限条目（同步、轻量；AX trust/preflight 均为廉价的本地查询）。
+-    /// 直接取实测状态，不粘滞历史值——用户在中途撤销授权也应如实反映。
+-    private func refreshEntriesOnly() {
+-        let accessibility = accessibilityProbe.isTrusted()
+-        let inputMonitoring = inputMonitoringProbe.state
+-        let screenRecording = screenRecordingProbe.state.panelStatus
+-        let developerTools = developerToolsProbe.status
+-        for index in entries.indices {
+-            switch entries[index].kind {
+-            case .accessibility:
+-                entries[index].status = accessibility ? .granted : .notDetermined
+-            case .inputMonitoring:
+-                entries[index].status = inputMonitoring
+-            case .screenRecording:
+-                entries[index].status = screenRecording
+-            case .developerTools:
+-                entries[index].status = developerTools
++    func status(of kind: PermissionKind) -> PermissionStatus {
++        entries.first { $0.kind == kind }?.status ?? .unverifiable
++    }
++
++    /// 系统里已授权、但运行中的 daemon 还读不到的权限（需重启生效）。
++    var kindsNeedingRestart: [PermissionKind] {
++        PermissionReprobe.kindsNeedingRestart(running: daemonReportedStatuses, reprobed: reprobed)
++    }
++
++    var restartHint: String {
++        let kinds = kindsNeedingRestart
++        return kinds.isEmpty ? "" : PermissionGuide.restartNeededText(kinds)
++    }
++
++    /// daemon 自报的席位（重探/重启后需要重算注记，单独留一份）。
++    private var daemonReportedStatuses: [PermissionKind: PermissionStatus] = [:]
++
++    /// 用 daemon 自己的二进制重跑一次 `--permissions`（launchd 一次性任务，
++    /// 责任上下文是 daemon 本身）：拿到"同一身份的新进程"看到的席位。
++    func reprobeSeats(force: Bool = false) async -> PermissionReprobe.Result? {
++        guard let binaryPath = daemon.subject?.binaryPath else { return nil }
++        guard !reprobeInFlight else { return reprobed }
++        if !force && Date().timeIntervalSince(lastReprobeAt) < Self.reprobeInterval { return reprobed }
++        reprobeInFlight = true
++        lastReprobeAt = Date()
++        defer { reprobeInFlight = false }
++        let nonce = "\(Int(Date().timeIntervalSince1970))"
++        let directory = NSTemporaryDirectory()
++        let scriptPath = directory + "glasspane-reprobe-\(nonce).zsh"
++        let outputPath = directory + "glasspane-reprobe-\(nonce).json"
++        let script = PermissionReprobe.script(daemonBinaryPath: binaryPath, outputPath: outputPath)
++        let command = PermissionReprobe.submitCommand(scriptPath: scriptPath, nonce: nonce)
++        let result = await withCheckedContinuation { (continuation: CheckedContinuation<PermissionReprobe.Result?, Never>) in
++            DispatchQueue.global(qos: .utility).async {
++                continuation.resume(returning: Self.runReprobe(
++                    script: script, scriptPath: scriptPath,
++                    outputPath: outputPath, command: command
++                ))
+             }
+         }
++        if let result {
++            reprobed = result
++            rebuildEntries()
++        }
++        return result
+     }
+ 
+-    private func setPendingGuide(_ kind: PermissionKind, droppedName: String?) {
+-        pendingGuideKind = kind
+-        pendingGuideText = PermissionGuide.instruction(for: kind, droppedName: droppedName ?? "GlassPane")
++    /// 重启 launchd 托管的 daemon 让授权生效。会打断正在进行的 act，
++    /// 因此只作为用户显式点击的动作提供，绝不自动执行。
++    func restartDaemon() {
++        let command = PermissionGuide.daemonRestartCommand(label: Self.launchdLabel, uid: Int(getuid()))
++        runSystemBinary(command.launchPath, arguments: command.arguments)
++        reprobed = nil
++        Task { @MainActor in
++            try? await Task.sleep(nanoseconds: 1_500_000_000)
++            if let summary = await helloSummary() {
++                applyDaemonSummary(summary)
++            }
++        }
++    }
++
++    /// 重探的执行面（后台队列）：落脚本 → submit → 轮询读结果 → 清理。
++    nonisolated private static func runReprobe(
++        script: String,
++        scriptPath: String,
++        outputPath: String,
++        command: PermissionGuide.PermissionRequestCommand
++    ) -> PermissionReprobe.Result? {
++        let url = URL(fileURLWithPath: scriptPath)
++        do {
++            try script.write(to: url, atomically: true, encoding: .utf8)
++            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptPath)
++        } catch {
++            return nil
++        }
++        try? FileManager.default.removeItem(atPath: outputPath)
++        let process = Process()
++        process.executableURL = URL(fileURLWithPath: command.launchPath)
++        process.arguments = command.arguments
++        do {
++            try process.run()
++        } catch {
++            return nil
++        }
++        var result: PermissionReprobe.Result?
++        let deadline = Date().addingTimeInterval(6)
++        while Date() < deadline {
++            if let text = try? String(contentsOfFile: outputPath, encoding: .utf8),
++               let parsed = PermissionReprobe.parse(text) {
++                result = parsed
++                break
++            }
++            Thread.sleep(forTimeInterval: 0.25)
++        }
++        let cleanup = PermissionGuide.daemonRequestCleanupCommand(jobLabel: command.jobLabel)
++        let remover = Process()
++        remover.executableURL = URL(fileURLWithPath: cleanup.launchPath)
++        remover.arguments = cleanup.arguments
++        try? remover.run()
++        try? FileManager.default.removeItem(atPath: scriptPath)
++        try? FileManager.default.removeItem(atPath: outputPath)
++        return result
+     }
+ 
+-    /// 重查全部权限与 daemon 状态（耗时探测放后台，不阻塞主线程）。
++    /// 重查全部权限与 daemon 状态（hello 会话 3s 超时，放后台不阻塞主线程）。
+     func refresh() {
+         isRefreshing = true
+         lastRefreshError = nil
+         let socketPath = daemon.socketPath
+-
+-        let accessibility = accessibilityProbe.isTrusted()
+-        let inputMonitoring = inputMonitoringProbe.state
+-        let screenRecording = screenRecordingProbe.state.panelStatus
+-        let developerTools = developerToolsProbe.status
+-
+-        for index in entries.indices {
+-            switch entries[index].kind {
+-            case .accessibility:
+-                entries[index].status = accessibility ? .granted : .notDetermined
+-            case .inputMonitoring:
+-                entries[index].status = inputMonitoring
+-            case .screenRecording:
+-                entries[index].status = screenRecording
+-            case .developerTools:
+-                entries[index].status = developerTools
+-            }
+-        }
+-
+-        // daemon 探测走后台队列：hello 一次性会话有 3s 超时，不能阻塞 UI。
+         let transport = daemonProbe
+         Task.detached(priority: .userInitiated) {
+             let reachable = transport.reachable(socketPath: socketPath)
+             let summary = transport.helloSummary(socketPath: socketPath)
+             Task { @MainActor in
+-                self.daemon = DaemonEntry(
+-                    socketPath: socketPath,
+-                    reachable: reachable,
+-                    version: summary?.version,
+-                    protocolVersion: summary?.protocolVersion,
+-                    pid: summary?.pid
+-                )
++                self.applyDaemonSummary(summary, reachable: reachable)
+                 self.isRefreshing = false
+             }
+         }
+     }
+-}
+\ No newline at end of file
++
++    /// 一次性 hello（后台队列，带在途保护）。
++    private func helloSummary() async -> DaemonProbe.Summary? {
++        guard !helloInFlight else { return nil }
++        helloInFlight = true
++        defer { helloInFlight = false }
++        let socketPath = daemon.socketPath
++        let transport = daemonProbe
++        return await withCheckedContinuation { (continuation: CheckedContinuation<DaemonProbe.Summary?, Never>) in
++            DispatchQueue.global(qos: .userInitiated).async {
++                continuation.resume(returning: transport.helloSummary(socketPath: socketPath))
++            }
++        }
++    }
++
++    /// 把 hello 结果落到发布状态：daemon 自报什么就显示什么；没有上报的
++    /// 权限卡一律 `unverifiable` + 注记，不用面板进程的席位冒充。
++    private func applyDaemonSummary(_ summary: DaemonProbe.Summary?, reachable: Bool? = nil) {
++        if let summary {
++            daemon.version = summary.version
++            daemon.protocolVersion = summary.protocolVersion
++            daemon.pid = summary.pid
++        }
++        if let reachable {
++            daemon.reachable = reachable
++        }
++        // hello 有响应即视为存活（探测失败不推翻此前的 reachable=true 判定，
++        // 因为 socket 文件可能仍在但对端无响应——那种情况由刷新按钮重新判定）。
++        if summary != nil {
++            daemon.reachable = true
++        }
++        daemon.subject = summary?.subject
++        daemonReportedStatuses = summary?.permissions ?? [:]
++        rebuildEntries()
++    }
++
++    /// 由 daemon 自报席位 + 重探结果重算卡片状态与注记。
++    private func rebuildEntries() {
++        let reported = daemonReportedStatuses
++        let restartKinds = Set(kindsNeedingRestart)
++        for index in entries.indices {
++            let kind = entries[index].kind
++            if kind == .developerTools {
++                entries[index].status = .unverifiable
++                entries[index].statusNote = nil
++                continue
++            }
++            if let status = reported[kind] {
++                entries[index].status = status
++                entries[index].statusNote = restartKinds.contains(kind)
++                    ? "系统里已授权，重启 daemon 后生效"
++                    : nil
++            } else {
++                entries[index].status = .unverifiable
++                entries[index].statusNote = Self.noDaemonReportNote
++            }
++        }
++    }
++
++    private func setPendingGuide(_ kind: PermissionKind, droppedName: String? = nil) {
++        pendingGuideKind = kind
++        let subject = daemon.subject
++        let subjectName = subject?.tccEntryName ?? "glasspaned"
++        let hasBundleIdentity = subject?.hasBundleIdentity ?? false
++        var text = PermissionGuide.instruction(for: kind, subjectName: subjectName, hasBundleIdentity: hasBundleIdentity)
++        if kind != .developerTools, subject == nil {
++            text = PermissionGuide.daemonRequiredText + " " + text
++        }
++        if let droppedName, !droppedName.isEmpty {
++            text += "（拖入的『\(droppedName)』只是导航入口，授权对象是 daemon）"
++        }
++        pendingGuideText = text
++    }
++}
+diff --git a/engine/Sources/glasspane-settings/SettingsPanelView.swift b/engine/Sources/glasspane-settings/SettingsPanelView.swift
+index e1efa228..92b67c0b 100644
+--- a/engine/Sources/glasspane-settings/SettingsPanelView.swift
++++ b/engine/Sources/glasspane-settings/SettingsPanelView.swift
+@@ -49,7 +49,31 @@ struct SettingsPanelView: View {
+ 
+     private var permissionSection: some View {
+         VStack(alignment: .leading, spacing: 12) {
+-            Text("权限").font(.headline)
++            HStack(spacing: 8) {
++                Text("权限").font(.headline)
++                Spacer()
++            }
++            // 主体声明（P1 v1.2 §11.2）：状态真源是 daemon 自报席位，面板不代测。
++            Text(subjectLine)
++                .font(.caption)
++                .foregroundStyle(.secondary)
++                .textSelection(.enabled)
++            // 授权已落但运行实例读不到（TCC 判定按进程缓存，§11.4）→ 给出重启入口。
++            // 不自动重启：那会中断正在进行的 act，必须由用户点。
++            if !model.kindsNeedingRestart.isEmpty {
++                HStack(alignment: .top, spacing: 8) {
++                    Text(model.restartHint)
++                        .font(.caption)
++                        .foregroundStyle(.orange)
++                    Spacer()
++                    Button("重启 daemon") { model.restartDaemon() }
++                        .controlSize(.small)
++                        .help("launchctl kickstart -k \(SettingsModel.launchdLabel)：会中断正在进行的 act")
++                }
++                .padding(10)
++                .background(Color.orange.opacity(0.08))
++                .clipShape(RoundedRectangle(cornerRadius: 8))
++            }
+             ForEach(model.entries) { entry in
+                 PermissionCardView(
+                     entry: entry,
+@@ -62,6 +86,15 @@ struct SettingsPanelView: View {
+         }
+     }
+ 
++    /// 授权主体一行话：daemon 自报身份（含是否 bundle 身份）+ 面板主体免责。
++    private var subjectLine: String {
++        guard let subject = model.daemon.subject else {
++            return PermissionGuide.daemonOfflineText + "；" + PermissionGuide.panelSubjectDisclaimer
++        }
++        let identity = subject.hasBundleIdentity ? "bundle 身份" : "裸二进制（列表内只显示文件名）"
++        return "授权主体：\(subject.tccEntryName)（\(identity)）· \(subject.binaryPath)"
++    }
++
+     private var daemonSection: some View {
+         VStack(alignment: .leading, spacing: 8) {
+             HStack {
+@@ -85,6 +118,10 @@ struct SettingsPanelView: View {
+                 if let pid = model.daemon.pid {
+                     statusRow("PID", "\(pid)")
+                 }
++                if let subject = model.daemon.subject {
++                    statusRow("主体", subject.tccEntryName)
++                    statusRow("主体路径", subject.hasBundleIdentity ? (subject.bundlePath ?? subject.binaryPath) : subject.binaryPath)
++                }
+                 if let error = model.lastRefreshError {
+                     Text(error).font(.caption).foregroundStyle(.red)
+                 }
+@@ -145,14 +182,14 @@ struct SettingsPanelView: View {
+         }
+     }
+ 
+-    /// 启动 1s 权限轮询：拖拽只负责导航，是否授权由用户在系统面板完成，
+-    /// UI 通过轮询实测状态自动点亮。全部权限达成（granted 或 unverifiable）
+-    /// 即自停。AX trust / preflight 均为廉价本地查询，1s 间隔不构成负担。
++    /// 启动 1s 权限轮询：拖拽/按钮只负责导航与"让 daemon 自己申请"，是否授权
++    /// 由用户在系统面板完成，UI 通过向 daemon 打 `hello` 读它自报的席位自动点亮
++    /// （必备三类全部 granted 才停表；daemon 不可达不停表——见 P1 v1.2 §11.2）。
+     private func startPolling() {
+         stopPolling()
+         let timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+             Task { @MainActor in
+-                if model.pollPermissions() {
++                if await model.pollPermissions() {
+                     stopPolling()
+                 }
+             }
+@@ -167,9 +204,12 @@ struct SettingsPanelView: View {
+ }
+ 
+ /// 拖拽引导条：顶部可拖动的 app 图标 + 说明（拖 → 打开系统面板 → 授权后自动
+-/// 点亮）。整个横幅都可作为拖拽源，provider 提供纯文本 "GlassPane"（二进制
+-/// 直跑时无 .app bundle 路径，落点按文本名识别）。
++/// 点亮）。拖拽源由 `PermissionGuide.dragSource(for:)` 决定（P1 v1.2 §11.3）：
++/// daemon 有 bundle 身份时提供 **daemon 真身 .app 的 fileURL**（可直接拖进系统
++/// 设置权限列表，条目带可读名与图标）；裸二进制形态下只能提供纯文本导航。
+ struct DragGuideBannerView: View {
++    @EnvironmentObject private var model: SettingsModel
++
+     var body: some View {
+         HStack(spacing: 12) {
+             Image(systemName: "app")
+@@ -182,7 +222,7 @@ struct DragGuideBannerView: View {
+             VStack(alignment: .leading, spacing: 3) {
+                 Text(PermissionGuide.bannerTitle)
+                     .font(.callout.bold())
+-                Text(PermissionGuide.bannerHint)
++                Text(model.dragSourceHint)
+                     .font(.caption)
+                     .foregroundStyle(.secondary)
+             }
+@@ -197,7 +237,13 @@ struct DragGuideBannerView: View {
+                 .stroke(Color.accentColor.opacity(0.35), lineWidth: 1)
+         )
+         .onDrag {
+-            NSItemProvider(object: "GlassPane" as NSString)
++            switch model.dragSource {
++            case .bundleURL(let bundlePath):
++                return NSItemProvider(item: URL(fileURLWithPath: bundlePath) as NSURL,
++                                      typeIdentifier: UTType.fileURL.identifier)
++            case .plainText(let name):
++                return NSItemProvider(object: name as NSString)
++            }
+         }
+     }
+ }
+@@ -299,7 +345,9 @@ struct PermissionCardView: View {
+         case .notDetermined:
+             return "授权"
+         case .unverifiable:
+-            return "打开系统设置"
++            // 必备权限取不到 daemon 自报席位时按钮仍有效：点击即让 daemon 重新
++            // 申请并跳转面板；开发者工具无申请接口，只跳面板。
++            return entry.kind == .developerTools ? "打开系统设置" : "授权"
+         }
+     }
+ 
+@@ -318,6 +366,12 @@ struct PermissionCardView: View {
+                 Text(entry.descriptor.purposeText)
+                     .font(.caption)
+                     .foregroundStyle(.secondary)
++                if let statusNote = entry.statusNote {
++                    // 状态来源注记：daemon 未上报席位时如实说明，不冒充已测。
++                    Text(statusNote)
++                        .font(.caption2)
++                        .foregroundStyle(.orange)
++                }
+             }
+ 
+             Spacer()
+diff --git a/engine/Sources/glasspaned/main.swift b/engine/Sources/glasspaned/main.swift
+index 5fef28ce..043f168e 100644
+--- a/engine/Sources/glasspaned/main.swift
++++ b/engine/Sources/glasspaned/main.swift
+@@ -10,6 +10,8 @@ import GlassPaneEngine
+ ///   glasspaned --grant-accessibility
+ ///   glasspaned --check-screen-permission
+ ///   glasspaned --guide-screen-permission
++///   glasspaned --permissions
++///   glasspaned --request-permission <kind>
+ ///   glasspaned --help
+ 
+ private struct Options {
+@@ -19,6 +21,10 @@ private struct Options {
+     var checkScreenPermission = false
+     var guideScreenPermission = false
+     var checkInputPermission = false
++    var checkAccessibility = false
++    var permissionsJSON = false
++    var requestPermission: PermissionKind?
++    var forceSocket = false
+     var listProjects = false
+     var activeProjectId: String?
+     var recipeValidate: String?
+@@ -30,6 +36,8 @@ private struct Options {
+     var pruneDryRun = false
+     var evidenceStats = false
+     var c33Enabled = true
++    var probeSocketPath: String?
++    var probeEnabled = true
+ }
+ 
+ private enum ParseResult {
+@@ -57,8 +65,31 @@ private func parseArguments(_ arguments: [String]) -> ParseResult {
+             options.guideScreenPermission = true
+         case "--check-input-permission":
+             options.checkInputPermission = true
++        case "--check-accessibility":
++            options.checkAccessibility = true
++        case "--permissions":
++            options.permissionsJSON = true
++        case "--request-permission":
++            guard index + 1 < arguments.count else {
++                return .errorCode("--request-permission requires one of: accessibility | input-monitoring | screen-recording | developer-tools", 64)
++            }
++            index += 1
++            guard let kind = PermissionKind.from(cliValue: arguments[index]) else {
++                return .errorCode("--request-permission unknown kind: \(arguments[index])", 64)
++            }
++            options.requestPermission = kind
+         case "--no-c33":
+             options.c33Enabled = false
++        case "--no-probe":
++            options.probeEnabled = false
++        case "--probe-socket-path":
++            guard index + 1 < arguments.count, !arguments[index + 1].hasPrefix("--") else {
++                return .error("--probe-socket-path requires a file path")
++            }
++            index += 1
++            options.probeSocketPath = arguments[index]
++        case "--force-socket":
++            options.forceSocket = true
+         case "--list-projects":
+             options.listProjects = true
+         case "--active-project":
+@@ -130,6 +161,9 @@ private func printUsage() {
+         glasspaned --check-screen-permission
+         glasspaned --guide-screen-permission
+         glasspaned --check-input-permission
++        glasspaned --check-accessibility
++        glasspaned --permissions
++        glasspaned --request-permission <kind>
+         glasspaned --list-projects
+         glasspaned --active-project <project-id>
+         glasspaned --recipe-validate <path>
+@@ -148,8 +182,25 @@ private func printUsage() {
+                                  (no-op when already granted) and exit
+         --check-input-permission    Print input monitoring permission state
+                                  (granted | denied | notDetermined) and exit
++        --check-accessibility      Print this process's accessibility seat
++                                 (granted | notDetermined — AX exposes no
++                                 denied visibility) and exit
++        --permissions              Print the daemon's own permission snapshot
++                                 as JSON: {"subject":…,"permissions":…} and exit
++        --request-permission <kind>  Ask for <kind> TCC access **as this very
++                                 process** (no pane navigation, no waiting) and
++                                 print the resulting JSON. Kinds: accessibility |
++                                 input-monitoring | screen-recording | developer-tools.
++                                 The Settings panel invokes this through
++                                 `launchctl submit` so the grant lands on the
++                                 daemon's own identity instead of its launcher's.
+         --no-c33             Disable C33 input monitoring (degrade to pure
+                                  operation-right mutex; act never blocks on user input)
++        --no-probe           Disable the P6 probe socket (Z5 black-box only;
++                                 handlerProbe/stateDiff signals stay null)
++        --probe-socket-path <path>  Probe listener path (default ~/.glasspane/probe.sock)
++        --force-socket       Take over the socket even when a live daemon is
++                                 already serving it (default: refuse and exit 65)
+         --list-projects        List all registered projects (JSON) and exit
+         --active-project <id>  Set the active project ID and exit
+         --recipe-validate <path>  Validate a recipe YAML file and exit
+@@ -173,6 +224,29 @@ private func defaultSocketPath() -> String {
+     NSHomeDirectory() + "/.glasspane/engine.sock"
+ }
+ 
++// MARK: - Permission subject surface (P1 spec v1.2 §11.2)
++
++/// 本进程的权限探针集合：daemon 是四类 TCC 席位的**唯一合法主体**，因此
++/// 席位由这里求值，并随 `hello` 自报给设置面板（面板不得代测）。
++private let permissionProbes = PermissionProbeSet()
++
++/// 权限快照的对外 JSON 形态（CLI `--permissions` / `--request-permission` 共用）。
++private func permissionSnapshotJSON(_ snapshot: DaemonPermissionSnapshot) -> [String: Any] {
++    let subject = snapshot.subject.wireValue.merging(
++        ["entryName": snapshot.subject.tccEntryName],
++        uniquingKeysWith: { _, new in new }
++    )
++    return ["subject": subject, "permissions": snapshot.permissionsWire]
++}
++
++private func writeJSON(_ object: [String: Any]) {
++    guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
++          let text = String(data: data, encoding: .utf8) else {
++        return
++    }
++    FileHandle.standardOutput.write(Data((text + "\n").utf8))
++}
++
+ // MARK: - Onboarding (R36: permission guidance)
+ 
+ private func runGrantAccessibilityFlow() {
+@@ -316,6 +390,29 @@ if options.checkInputPermission {
+     exit(0)
+ }
+ 
++if options.checkAccessibility {
++    // AX 只有布尔可见性（无 denied 查询接口），如实输出两态。
++    print(permissionProbes.accessibility.displayStatus().rawValue)
++    exit(0)
++}
++
++if options.permissionsJSON {
++    writeJSON(permissionSnapshotJSON(permissionProbes.snapshot()))
++    exit(0)
++}
++
++if let kind = options.requestPermission {
++    // 以**本进程身份**申请：调用方（设置面板）经 launchctl submit 起一次性
++    // 任务，避免面板成为责任父进程、把席位记到面板 app 头上（P1 v1.2 §11.2）。
++    let status = permissionProbes.request(kind)
++    let snapshot = permissionProbes.snapshot()
++    var payload = permissionSnapshotJSON(snapshot)
++    payload["requested"] = kind.cliValue
++    payload["requestedStatus"] = status.rawValue
++    writeJSON(payload)
++    exit(0)
++}
++
+ // MARK: - P1 project management commands (spec v1.4 §3)
+ 
+ if options.listProjects {
+@@ -470,6 +567,25 @@ if options.pruneEvidence || options.evidenceStats {
+ 
+ let socketPath = options.socketPath ?? defaultSocketPath()
+ let log = EngineLog(quiet: !options.verbose)
++
++// 单实例护栏（P1 v1.2 §11.1）：socket 已由活着的 daemon 在服务时拒绝启动。
++// 绑定的 unlink+bind 语义会抢占文件，留下一个"没人连得到"的孤儿实例——而
++// TCC 授权条目按进程身份记账，多实例并存时用户在系统设置里看到的条目与真正
++// 服务请求的实例可能对不上，这正是本次修的坑。`--force-socket` 显式抢占，
++// `--socket-path` 起并行实例（不同 socket 即不同主体）。
++if !options.forceSocket {
++    if let incumbent = DaemonProbe().helloSummary(socketPath: socketPath) {
++        let message = """
++        glasspaned: a daemon is already serving \(socketPath) (pid \(incumbent.pid), version \(incumbent.version)).
++          - attach to it instead of starting a second instance, or
++          - use --socket-path <other> for a parallel instance, or
++          - use --force-socket to take over this socket (the old instance keeps running but loses the socket).
++        """
++        FileHandle.standardError.write(Data((message + "\n").utf8))
++        exit(65)
++    }
++}
++
+ let channel = AXChannel()
+ // T9 progressive degradation is on by default: it needs no TCC permission
+ // (proc_pidinfo is same-user process inspection). C33 is injected by default
+@@ -489,13 +605,35 @@ if options.c33Enabled {
+ } else {
+     log.info("C33 disabled via --no-c33 (pure no-guard form)")
+ }
++// P6 spec v6.0 §5: the probe listener is on by default and self-degrades —
++// without probe.sock nothing connects, so every act keeps the Z5 black-box
++// form (handlerProbe/stateDiff null). --no-probe skips the listener entirely.
++var probeInbox: ProbeInbox?
++var probeServer: ProbeSocketServer?
++if options.probeEnabled {
++    let probeSocketPath = options.probeSocketPath
++        ?? NSHomeDirectory() + "/.glasspane/probe.sock"
++    let inbox = ProbeInbox()
++    let server = ProbeSocketServer(socketPath: probeSocketPath, inbox: inbox, log: log)
++    do {
++        try server.start()
++        probeInbox = inbox
++        probeServer = server
++    } catch {
++        log.error("probe socket unavailable (\(error)) — continuing Z5-only, signals stay null")
++    }
++} else {
++    log.info("probe listener disabled via --no-probe (Z5 black-box only)")
++}
+ let core = EngineCore(
+     channel: channel,
+     evidenceStore: EvidenceStore(),
+     attributionGuard: attributionGuard,
+     degradationTracker: DegradationTracker(),
+     metricsProbe: ProcessMetricsProbe(),
+-    approvalGate: ApprovalGate(path: ApprovalGate.defaultPath)
++    approvalGate: ApprovalGate(path: ApprovalGate.defaultPath),
++    permissionsReport: { permissionProbes.snapshot() },
++    probeInbox: probeInbox
+ )
+ let dispatcher = Dispatcher(core: core, log: log)
+ let server = SocketServer(socketPath: socketPath, dispatcher: dispatcher, log: log)
+@@ -507,9 +645,11 @@ FileHandle.standardOutput.write(
+ 
+ do {
+     try server.run()
++    probeServer?.stop()
+     exit(0)
+ } catch {
+     log.error("fatal: \(error)")
++    probeServer?.stop()
+     server.cleanup()
+     exit(1)
+ }
+diff --git a/engine/Tests/GlassPaneEngineTests/DispatcherTests.swift b/engine/Tests/GlassPaneEngineTests/DispatcherTests.swift
+index eb154351..95a4e497 100644
+--- a/engine/Tests/GlassPaneEngineTests/DispatcherTests.swift
++++ b/engine/Tests/GlassPaneEngineTests/DispatcherTests.swift
+@@ -38,7 +38,8 @@ final class DispatcherTests: XCTestCase {
+         let result = try XCTUnwrap(response["result"] as? [String: Any])
+         XCTAssertEqual(result["engine"] as? String, "glasspaned")
+         XCTAssertEqual(result["protocolVersion"] as? String, "0")
+-        XCTAssertEqual((result["capabilities"] as? [String])?.count, 6)
++        // P6 §5.3: capabilities gained "probe" (6 → 7).
++        XCTAssertEqual((result["capabilities"] as? [String])?.count, 7)
+     }
+ 
+     func testAttachWithBothBundleIdAndPidFails() throws {
+diff --git a/engine/Tests/GlassPaneEngineTests/EngineCoreTests.swift b/engine/Tests/GlassPaneEngineTests/EngineCoreTests.swift
+index eb176c2c..a080d8be 100644
+--- a/engine/Tests/GlassPaneEngineTests/EngineCoreTests.swift
++++ b/engine/Tests/GlassPaneEngineTests/EngineCoreTests.swift
+@@ -33,7 +33,7 @@ final class EngineCoreTests: XCTestCase {
+         XCTAssertNotNil(result["pid"] as? Int)
+         XCTAssertEqual(
+             result["capabilities"] as? [String],
+-            ["act", "observe", "assert_element", "diagnose", "snapshot", "restore"]
++            ["act", "observe", "assert_element", "diagnose", "snapshot", "restore", "probe"]
+         )
+     }
+ 
+diff --git a/engine/Tests/GlassPaneEngineTests/EvidenceRoundtripTests.swift b/engine/Tests/GlassPaneEngineTests/EvidenceRoundtripTests.swift
+index ceaec18c..0b01864d 100644
+--- a/engine/Tests/GlassPaneEngineTests/EvidenceRoundtripTests.swift
++++ b/engine/Tests/GlassPaneEngineTests/EvidenceRoundtripTests.swift
+@@ -8,6 +8,7 @@ final class EvidenceRoundtripTests: XCTestCase {
+     private let evidenceFixtureNames = [
+         "evidence-pack.ok-01.json",
+         "evidence-pack.ok-02.json",
++        "evidence-pack.ok-03.json", // P6 §3.1: probe-carrying pack (null→object)
+     ]
+ 
+     func testFixturesRoundtripThroughCanonicalJSON() throws {
+diff --git a/engine/Tests/GlassPaneEngineTests/FrameCodecTests.swift b/engine/Tests/GlassPaneEngineTests/FrameCodecTests.swift
+index f7317a7e..ec4076d9 100644
+--- a/engine/Tests/GlassPaneEngineTests/FrameCodecTests.swift
++++ b/engine/Tests/GlassPaneEngineTests/FrameCodecTests.swift
+@@ -176,7 +176,7 @@ final class FrameCodecTests: XCTestCase {
+     func testMethodWhitelistMatchesWireNames() {
+         XCTAssertEqual(EngineMethod.allCases.map(\.rawValue).sorted(), [
+             "act", "assert_element", "attach", "diagnose", "hello",
+-            "last_evidence", "observe", "restore", "shutdown", "snapshot",
++            "last_evidence", "observe", "probe_status", "restore", "shutdown", "snapshot",
+         ])
+     }
+ }
+diff --git a/engine/Tests/GlassPaneEngineTests/PermissionGuideTests.swift b/engine/Tests/GlassPaneEngineTests/PermissionGuideTests.swift
+index 0245aad4..016630b1 100644
+--- a/engine/Tests/GlassPaneEngineTests/PermissionGuideTests.swift
++++ b/engine/Tests/GlassPaneEngineTests/PermissionGuideTests.swift
+@@ -32,7 +32,7 @@ final class PermissionGuideTests: XCTestCase {
+         // Automation 专属面板：仅适用于 Apple Events，体系里不可枚举 UI 状态。
+         XCTAssertEqual(
+             PermissionGuide.systemPaneURL(for: .developerTools),
+-            "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation"
++            "x-apple.systempreferences:com.apple.preference.security?Privacy_DeveloperTools"
+         )
+     }
+ 
+@@ -56,12 +56,16 @@ final class PermissionGuideTests: XCTestCase {
+     }
+ 
+     func testDeveloperToolsInstructionIsHonest() {
+-        // 诚实边界：开发者工具无系统总开关，文案必须说明触发动作即自动弹窗，
++        // 诚实边界（2026-09-19 真机核对修正）：开发者工具面板存在且可勾选，但
++        // 状态无公开查询接口，文案必须声明"恒未验证、不伪造已授权"，
+         // 不得声称可以打开开关或在 UI 点亮。
+         let instruction = PermissionGuide.instruction(for: .developerTools)
+-        XCTAssertTrue(instruction.contains("无系统总开关"))
+-        XCTAssertTrue(instruction.contains("Apple Events"))
+-        XCTAssertTrue(instruction.contains("允许"))
++        XCTAssertTrue(instruction.contains("开发者工具"))
++        XCTAssertTrue(instruction.contains("未验证"), "必须声明状态不可查询，不伪造已授权")
++        // 修正后的真值：这是 LLDB attach 的权限入口（Apple Events 是另一主体），
++        // 文案必须落到"去开发者工具面板勾选 + 本卡不伪造状态"。
++        XCTAssertTrue(instruction.contains("LLDB"))
++        XCTAssertTrue(instruction.contains("打开开关"))
+         XCTAssertFalse(instruction.contains("变绿"), "developerTools 永远不可自动点亮，文案不应暗示变色")
+     }
+ 
+diff --git a/engine/scripts/make-app.sh b/engine/scripts/make-app.sh
+index 686adaa0..d8db3984 100755
+--- a/engine/scripts/make-app.sh
++++ b/engine/scripts/make-app.sh
+@@ -1,75 +1,63 @@
+ #!/bin/bash
+-# GlassPane.app 最小打包脚本（零第三方依赖，仅用 macOS 自带工具）。
++# GlassPane .app 打包脚本（零第三方依赖，仅用 macOS 自带工具）。
+ #
+-# 输入：engine/.build/release/glasspane-settings（swift build -c release 产物）
+-# 输出：engine/.build/release/GlassPane.app
+-#       Contents/MacOS/glasspane-settings   （可执行，Info.plist + 签名自查）
+-#       Contents/Info.plist
+-#       Contents/Resources/GlassPane.icns   （基础图形图标：深底 + 顶部亮条 + 中央窗格）
++# 产出两个 bundle（P1 v1.2 §11.1 权限主体修正）：
++#   GlassPane.app         ← glasspane-settings（设置面板，com.glasspane.settings）
++#   GlassPane Daemon.app  ← glasspaned（引擎守护进程，com.glasspane.daemon）
++#
++# 为什么要 bundle + 重签（这三条都是真机实测结论，不是推测）：
++#  1. TCC 席位按「进程身份」记账。裸二进制（`Info.plist=not bound`）在系统设置
++#     权限列表里只显示文件名、无图标，且「+」选择器看不到隐藏目录里的文件——
++#     用户既找不到条目也无法手动添加。bundle 身份才会显示 CFBundleDisplayName
++#     并带图标。
++#  2. 只 `cp` 产物不重签的 .app 是**坏签名**（`codesign --verify` 报
++#     "code has no resources but signature indicates they must be present"），
++#     这样的 bundle 不成立 TCC 客户端 → 点授权后系统设置里什么都不出现。
++#     故本脚本组装完必须 `codesign` 整包（绑定 Info.plist）。
++#  3. designated requirement 缺省是 `cdhash H"..."`，重新编译即失效（授权被静默
++#     撤销）。这里显式写成不含 cdhash 的 `identifier` 形式，使授权跨构建稳定。
+ #
+ # 用法：
+-#   engine/scripts/make-app.sh                # 默认打包 .build/release/glasspane-settings
+-#   engine/scripts/make-app.sh <settings-bin> # 指定产物路径
++#   engine/scripts/make-app.sh                       # 默认打包 .build/release 下两个产物
++#   engine/scripts/make-app.sh <settings-bin>        # 兼容旧的位置参数用法
++#   engine/scripts/make-app.sh --settings-bin P --daemon-bin P --out DIR
++#   engine/scripts/make-app.sh --skip-daemon         # 只打设置面板
+ #
+ # 图标为 sips + iconutil 生成的"基础图"而非品牌图——设计上如实标注（P4 v4.0 §34.5）。
+ set -euo pipefail
+ 
+ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ ENGINE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+-DEFAULT_BIN="$ENGINE_DIR/.build/release/glasspane-settings"
+-BIN="${1:-$DEFAULT_BIN}"
+-
+-if [ ! -x "$BIN" ]; then
+-  echo "make-app: 设置面板产物不存在（$BIN），先运行 swift build -c release" >&2
+-  exit 1
+-fi
+-
+-APP_DIR="$ENGINE_DIR/.build/release/GlassPane.app"
+-CONTENTS="$APP_DIR/Contents"
+-MACOS_DIR="$CONTENTS/MacOS"
+-RES_DIR="$CONTENTS/Resources"
+-
+-rm -rf "$APP_DIR"
+-mkdir -p "$MACOS_DIR" "$RES_DIR"
+-
+-# 1) 可执行文件
+-cp "$BIN" "$MACOS_DIR/glasspane-settings"
+-chmod 755 "$MACOS_DIR/glasspane-settings"
+-
+-# 2) Info.plist（不含图标键；图标生成成功后再补 CFBundleIconFile）
+-cat > "$CONTENTS/Info.plist" <<'PLIST'
+-<?xml version="1.0" encoding="UTF-8"?>
+-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+-<plist version="1.0">
+-<dict>
+-  <key>CFBundleName</key>
+-  <string>GlassPane</string>
+-  <key>CFBundleDisplayName</key>
+-  <string>GlassPane</string>
+-  <key>CFBundleExecutable</key>
+-  <string>glasspane-settings</string>
+-  <key>CFBundleIdentifier</key>
+-  <string>com.glasspane.settings</string>
+-  <key>CFBundlePackageType</key>
+-  <string>APPL</string>
+-  <key>CFBundleShortVersionString</key>
+-  <string>0.1.0</string>
+-  <key>CFBundleVersion</key>
+-  <string>1</string>
+-  <key>CFBundleInfoDictionaryVersion</key>
+-  <string>6.0</string>
+-  <key>LSMinimumSystemVersion</key>
+-  <string>13.0</string>
+-  <key>NSHighResolutionCapable</key>
+-  <true/>
+-  <key>NSPrincipalClass</key>
+-  <string>NSApplication</string>
+-</dict>
+-</plist>
+-PLIST
+-
+-# 3) 基础图标：python3（std 库 zlib/struct，无第三方依赖）直接产出 1024 PNG，
+-#    sips 缩放到 iconset 各尺寸，iconutil 压成 .icns。
++BUILD_DIR="$ENGINE_DIR/.build/release"
++
++SETTINGS_BIN="$BUILD_DIR/glasspane-settings"
++DAEMON_BIN="$BUILD_DIR/glasspaned"
++OUT_DIR="$BUILD_DIR"
++SKIP_DAEMON=0
++SKIP_SETTINGS=0
++
++while [ $# -gt 0 ]; do
++  case "$1" in
++    --settings-bin) SETTINGS_BIN="${2:?make-app: --settings-bin 需要路径}"; shift 2 ;;
++    --daemon-bin) DAEMON_BIN="${2:?make-app: --daemon-bin 需要路径}"; shift 2 ;;
++    --out) OUT_DIR="${2:?make-app: --out 需要目录}"; shift 2 ;;
++    --skip-daemon) SKIP_DAEMON=1; shift ;;
++    --skip-settings) SKIP_SETTINGS=1; shift ;;
++    --help|-h)
++      sed -n '2,30p' "$0"
++      exit 0 ;;
++    -*)
++      echo "make-app: 未知选项 $1" >&2; exit 64 ;;
++    *)
++      # 旧用法：第一个位置参数 = 设置面板产物
++      SETTINGS_BIN="$1"; shift ;;
++  esac
++done
++
++mkdir -p "$OUT_DIR"
++
++# ---------------------------------------------------------------- 图标生成
++# 一次生成、两个 bundle 共用（图标同时决定系统设置权限列表里的条目外观）。
+ TMP_DIR="$(mktemp -d)"
+ trap 'rm -rf "$TMP_DIR"' EXIT
+ PYTHON_BIN="${GLASSPANE_PYTHON:-}"
+@@ -82,6 +70,7 @@ if [ -z "$PYTHON_BIN" ]; then
+   done
+ fi
+ 
++ICNS_PATH="$TMP_DIR/GlassPane.icns"
+ ICON_OK=0
+ if [ -n "$PYTHON_BIN" ]; then
+   if "$PYTHON_BIN" - "$TMP_DIR/master.png" <<'PY'
+@@ -146,29 +135,108 @@ make_png(out, size, size, pixel_at)
+ print("icon-png-written")
+ PY
+   then
+-    ICON_OK=1
+-  fi
+-fi
+-
+-if [ "$ICON_OK" = "1" ]; then
+-  ICONSET="$TMP_DIR/GlassPane.iconset"
+-  mkdir -p "$ICONSET"
+-  for spec in "icon_16x16.png:16" "icon_16x16@2x.png:32" "icon_32x32.png:32" \
+-              "icon_32x32@2x.png:64" "icon_128x128.png:128" "icon_128x128@2x.png:256" \
+-              "icon_256x256.png:256" "icon_256x256@2x.png:512" "icon_512x512.png:512" \
+-              "icon_512x512@2x.png:1024"; do
+-    name="${spec%%:*}"
+-    px="${spec##*:}"
+-    sips -z "$px" "$px" "$TMP_DIR/master.png" --out "$ICONSET/$name" >/dev/null
+-  done
+-  if iconutil -c icns "$ICONSET" -o "$RES_DIR/GlassPane.icns" >/dev/null 2>&1; then
+-    /usr/libexec/PlistBuddy -c 'Add :CFBundleIconFile string GlassPane' "$CONTENTS/Info.plist" >/dev/null
+-    echo "make-app: 图标已生成（基础图，非品牌图）"
++    ICONSET="$TMP_DIR/GlassPane.iconset"
++    mkdir -p "$ICONSET"
++    for spec in "icon_16x16.png:16" "icon_16x16@2x.png:32" "icon_32x32.png:32" \
++                "icon_32x32@2x.png:64" "icon_128x128.png:128" "icon_128x128@2x.png:256" \
++                "icon_256x256.png:256" "icon_256x256@2x.png:512" "icon_512x512.png:512" \
++                "icon_512x512@2x.png:1024"; do
++      name="${spec%%:*}"
++      px="${spec##*:}"
++      sips -z "$px" "$px" "$TMP_DIR/master.png" --out "$ICONSET/$name" >/dev/null
++    done
++    if iconutil -c icns "$ICONSET" -o "$ICNS_PATH" >/dev/null 2>&1; then
++      ICON_OK=1
++    else
++      echo "make-app: iconutil 失败，跳过图标（.app 无图标，诚实降级）" >&2
++    fi
+   else
+-    echo "make-app: iconutil 失败，跳过图标（.app 无图标，诚实降级）" >&2
++    echo "make-app: 图标生成失败，跳过图标（.app 无图标，诚实降级）" >&2
+   fi
+ else
+   echo "make-app: 未找到 python3，跳过图标生成（.app 无图标，诚实降级）" >&2
+ fi
+ 
+-echo "make-app: GlassPane.app 就绪 → $APP_DIR"
+\ No newline at end of file
++# ---------------------------------------------------------------- bundle 组装
++# $1 bundle 目录  $2 可读名  $3 bundle id  $4 可执行文件名  $5 产物路径  $6 LSUIElement(0/1)
++make_bundle() {
++  local app_dir="$1" display_name="$2" bundle_id="$3" exe_name="$4" bin="$5" agent="$6"
++  local contents="$app_dir/Contents"
++  local macos_dir="$contents/MacOS"
++  local res_dir="$contents/Resources"
++
++  if [ ! -x "$bin" ]; then
++    echo "make-app: 产物不存在或不可执行（$bin），先 swift build -c release" >&2
++    return 1
++  fi
++
++  rm -rf "$app_dir"
++  mkdir -p "$macos_dir" "$res_dir"
++  cp "$bin" "$macos_dir/$exe_name"
++  chmod 755 "$macos_dir/$exe_name"
++
++  cat > "$contents/Info.plist" <<PLIST
++<?xml version="1.0" encoding="UTF-8"?>
++<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
++<plist version="1.0">
++<dict>
++  <key>CFBundleName</key>
++  <string>$display_name</string>
++  <key>CFBundleDisplayName</key>
++  <string>$display_name</string>
++  <key>CFBundleExecutable</key>
++  <string>$exe_name</string>
++  <key>CFBundleIdentifier</key>
++  <string>$bundle_id</string>
++  <key>CFBundlePackageType</key>
++  <string>APPL</string>
++  <key>CFBundleShortVersionString</key>
++  <string>0.1.0</string>
++  <key>CFBundleVersion</key>
++  <string>1</string>
++  <key>CFBundleInfoDictionaryVersion</key>
++  <string>6.0</string>
++  <key>LSMinimumSystemVersion</key>
++  <string>13.0</string>
++  <key>NSHighResolutionCapable</key>
++  <true/>
++  <key>NSPrincipalClass</key>
++  <string>NSApplication</string>
++$( [ "$agent" = "1" ] && printf '  <key>LSUIElement</key>\n  <true/>\n' )</dict>
++</plist>
++PLIST
++
++  if [ "$ICON_OK" = "1" ]; then
++    cp "$ICNS_PATH" "$res_dir/GlassPane.icns"
++    /usr/libexec/PlistBuddy -c 'Add :CFBundleIconFile string GlassPane' "$contents/Info.plist" >/dev/null
++  fi
++
++  # 整包签名：绑定 Info.plist（不签则 bundle 签名无效 → 不成立 TCC 客户端）。
++  # DR 不含 cdhash：重新编译/重签后既有授权仍然匹配（§11.1 结论 3）。
++  codesign --force --sign - \
++    --identifier "$bundle_id" \
++    -r="designated => identifier \"$bundle_id\"" \
++    "$app_dir" >/dev/null
++
++  # 签名自查：失败即报错退出——坏签名的 bundle 会让用户白跑一趟系统设置。
++  if ! codesign --verify --strict --verbose=1 "$app_dir" >/dev/null 2>&1; then
++    echo "make-app: $app_dir 签名自查未通过（codesign --verify --strict）" >&2
++    codesign --verify --strict --verbose=3 "$app_dir" >&2 || true
++    return 1
++  fi
++  echo "make-app: $app_dir 就绪（id=$bundle_id, DR=identifier \"$bundle_id\", 签名自查通过）"
++}
++
++if [ "$SKIP_SETTINGS" = "0" ]; then
++  make_bundle "$OUT_DIR/GlassPane.app" "GlassPane" "com.glasspane.settings" \
++    "glasspane-settings" "$SETTINGS_BIN" 0
++fi
++if [ "$SKIP_DAEMON" = "0" ]; then
++  make_bundle "$OUT_DIR/GlassPane Daemon.app" "GlassPane Daemon" "com.glasspane.daemon" \
++    "glasspaned" "$DAEMON_BIN" 1
++fi
++
++if [ "$ICON_OK" != "1" ]; then
++  echo "make-app: 提醒——本次产物无图标，系统设置权限列表里的条目将显示通用图标" >&2
++fi
++echo "make-app: 输出目录 $OUT_DIR"
+diff --git a/engine/smoke.md b/engine/smoke.md
+index 77bbcbd0..671baae5 100644
+--- a/engine/smoke.md
++++ b/engine/smoke.md
+@@ -149,3 +149,61 @@ printf '%s\n' \
+     launchd 作业暂时 bootout、以终端子进程运行冒烟；用户授权后 `launchctl bootstrap
+     gui/$(id -u) ~/Library/LaunchAgents/com.glasspane.daemon.plist` 恢复自启即两全。
+     （与 §33.1 观察 3"屏幕录制 TCC 不继承"同族：TCC 以责任进程归属，非常驻身份归属。）
++
++### 权限主体修正真机记录（2026-09-19，P1 v1.2 §11）
++
++现场问题：设置面板点「授权」后，系统设置的权限列表里**没有 GlassPane 条目**，且因为
++不是打包应用而无法用「+」手动添加。逐条实测（全部本机可复现）：
++
++| # | 观测 | 手段 |
++|---|---|---|
++| 1 | 裸二进制席位按**路径**记账：原路径 `glasspaned --check-input-permission`=granted，同内容拷到 `/tmp` 后=notDetermined | 双路径对照 |
++| 2 | 无 bundle 身份时**继承父 app 判定**：同一 `/tmp` 副本，终端子进程=granted，`launchctl submit`（父=launchd）=notDetermined；重签改 cdhash 不改变这一结果 | 双上下文对照 |
++| 3 | 旧 `make-app.sh` 的 `GlassPane.app` 是坏签名：`codesign --verify` → `code has no resources but signature indicates they must be present`；`Identifier=glasspane-settings` 与 `CFBundleIdentifier=com.glasspane.settings` 不一致、`Info.plist=not bound`；且 installer 打包完仍直接起裸二进制（bundle 从未成为运行主体） | `codesign -dvvv` / `--verify --strict` / `ps` |
++| 4 | 面板旧版把**面板进程**的 `AXIsProcessTrusted()` 当作 daemon 状态显示（配合观测 2 即"假绿灯"）；`SettingsModel.refreshEntriesOnly()` 为证据 | 代码 + 上下文对照 |
++| 5 | 现场并存 3 个 daemon 实例（含 2 个不响应 SIGTERM 的旧构建，socket 被 unlink+bind 抢走留下孤儿）→ 系统设置里的条目与实际服务实例对不上 | `ps` + `hello` 的 pid |
++
++据此落地的修正与验证结果：
++
++- `hello` 新增 `identity`+`permissions`（不新增方法名），面板改读 daemon 自报席位，读不到
++  即 `unverifiable` +「本卡不代替其状态」；申请动作改由 `launchctl submit` 让 daemon 以
++  **自身身份**发起（`glasspaned --request-permission <kind>`）。
++- `make-app.sh` 产出并**整包重签**两个 bundle，DR 为 `designated => identifier "<id>"`
++  （不含 cdhash，重编译不丢授权）；`codesign --verify --strict` 两个 bundle 均通过。
++- installer 安置到 `~/Applications`、launchd 与 GUI 改走 bundle、新增 `--replace-daemon`
++  （SIGTERM 无效者补 SIGKILL）+ launchd 重拉等待 + daemon 单实例护栏（`--force-socket` 抢占）。
++- 端到端实测：`hello` 自报 `entryName="GlassPane Daemon"`、`hasBundleIdentity=true`、
++  `binaryPath=/Users/ethanlin/Applications/GlassPane Daemon.app/Contents/MacOS/glasspaned`，
++  三态如实输出 `accessibility=notDetermined / inputMonitoring=notDetermined /
++  screenRecording=notDetermined / developerTools=unverifiable`。
++- 单测面：engine 新增 23 用例（`PermissionSubjectTests`），当时全量 317 用例 0 失败；
++  installer 新增 16 用例，全量 37 用例 0 失败。
++
++- **同一 bundle、两种起法的自报对照（关键发现）**：由安装器经 `open -g -n -a` 起的实例
++  自报 `accessibility=granted / inputMonitoring=granted / screenRecording=notDetermined`；
++  随后 `launchctl kickstart -k` 起的实例自报 `accessibility=notDetermined /
++  inputMonitoring=notDetermined / screenRecording=granted`。用户在系统设置里为
++  「GlassPane Daemon」真实勾选的是屏幕录制一项——前一个实例的两项 granted 是**从启动者
++  （终端侧 app）借来的**。含义：`hello` 自报只在 daemon 由 launchd/登录项拉起时才等于真实
++  席位；面板与安装器文案都必须按这一口径声明，不能因为读到 granted 就断言已授权。
++- 另发现：**daemon 不响应 SIGTERM**（`signal(SIGTERM, SIG_IGN)` 后 handler 依赖主 runloop
++  被泵，实测两实例收 TERM 后仍存活），故 `--replace-daemon` 必须有 SIGKILL 兜底；这一条
++  属运行时面缺陷（P4 §36 同族），本轮仅在安装器侧兜底，未改 daemon 信号处理。
++
++- **辅助功能条目自动出现（用户实测 19:0x）**：点面板「授权」→ 系统设置「辅助功能」列表
++  里直接出现带图标的「GlassPane Daemon」，开关可用；输入监控则**不会**自动出现条目，
++  用户只能把顶部拖拽栏（此时提供的是 daemon 真身 `.app` 的 fileURL）手动拖进列表才添加
++  → 说明"申请"与"登记条目"是两件事，登记动作是创建 event tap（已按 §11.5 修入
++  `--request-permission input-monitoring`）。
++- **勾选后卡片没变绿的真实原因（关键）**：同一 bundle 身份下，运行中的 daemon 自报
++  `accessibility=notDetermined / inputMonitoring=notDetermined`，而 launchd 一次性任务
++  跑的**新进程**自报三项全 `granted`——TCC 判定按进程缓存，用户勾的确实生效了，只是
++  老进程读不到旧答案。据此新增 §11.4 席位重探 + 「重启 daemon」按钮（不自动重启，
++  因为 kickstart 会中断正在进行的 act）。
++
++**如实边界与待办（P1-S8）**：新 bundle 身份是全新 TCC 客户端，旧的 `glasspaned` 席位不
++继承——需用户在系统设置里为「GlassPane Daemon」重新勾选一次，并目视确认条目名与图标、
++确认重编译后授权仍在（DR 不含 cdhash 的预期收益）。本轮未做该人工勾选，故 §11 的
++"图标真的出现了"仅到协议面自证为止，不以推断充验收。另：本节观测 1/2 即 §36.3
++"launchd 拉起的 daemon 无辅助功能权限"的机理——bundle 身份 + 由 daemon 自身申请后，该
++待闭环项的解法已具备，验证随 P1-S8 一并收口。
+diff --git a/installer/cli.js b/installer/cli.js
+index 1248d145..c38ec989 100755
+--- a/installer/cli.js
++++ b/installer/cli.js
+@@ -4,9 +4,11 @@
+  *
+  * 流程：terminal onboarding 横幅 → 环境预检（node/swift/git/open）→ 定位项目
+  * 根目录 → npm install（workspaces）→ 编译 TS（kernel → mcp-shell）→ swift
+- * build -c release（engine）→ 启动 glasspaned（已运行则跳过）→ 打开
+- * glasspane-settings GUI 进入权限拖拽引导 → 打印后续使用说明（含 MCP 客户端
+- * 接入配置片段）。用户侧一键入口为仓库根 install.sh（源码定位/clone 后委托本文件）。
++ * build -c release（engine）→ make-app.sh 打包**并签名**两个 .app → 安置到
++ * ~/Applications → 以 bundle 内可执行注册 launchd 自启并启动 daemon → 打开
++ * GlassPane.app 设置面板进入权限引导（授权对象是 daemon，见 P1 v1.2 §11）→
++ * 打印后续使用说明（含 MCP 客户端接入配置片段）。用户侧一键入口为仓库根
++ * install.sh（源码定位/clone 后委托本文件）。
+  *
+  * 所有辅助函数均具名导出，供 node:test 单测（test/cli.test.mjs），主流程通过
+  * import.meta.url 守卫隔离，测试导入不会触发安装动作。
+@@ -28,6 +30,15 @@ export const LAUNCHD_LABEL = 'com.glasspane.daemon'
+ export const LAUNCHD_DIR_NAME = 'Library/LaunchAgents'
+ export const LAUNCHD_FILE_NAME = `${LAUNCHD_LABEL}.plist`
+ 
++/** bundle 安置目录与产物名（P1 v1.2 §11.1：daemon 必须有 bundle 身份，系统设置
++ *  的权限列表才会显示可读名与图标，「+」选择器也才找得到它。安置在
++ *  ~/Applications 而非 `.build` 隐藏目录，同一理由）。 */
++export const APPS_DIR_NAME = 'Applications'
++export const SETTINGS_APP_NAME = 'GlassPane.app'
++export const DAEMON_APP_NAME = 'GlassPane Daemon.app'
++export const DAEMON_EXE_NAME = 'glasspaned'
++export const PANEL_EXE_NAME = 'glasspane-settings'
++
+ /** 源码仓库公共地址（install.sh  clone 与"未找到仓库"指引共用同一真源）。 */
+ export const REPO_URL = 'https://github.com/jingzhao-l/GlassPane.git'
+ /** 一键安装入口脚本的 raw 地址（用户侧 curl 指引真源）。 */
+@@ -62,6 +73,7 @@ export function parseArgs(argv) {
+     daemon: true,
+     app: true,
+     launchd: true,
++    replaceDaemon: false,
+     skipBuild: false,
+     help: false,
+   }
+@@ -96,6 +108,9 @@ export function parseArgs(argv) {
+       case '--no-daemon':
+         opts.daemon = false
+         break
++      case '--replace-daemon':
++        opts.replaceDaemon = true
++        break
+       case '--skip-build':
+         opts.skipBuild = true
+         break
+@@ -211,6 +226,136 @@ export function socketReachable(socketPath) {
+   })
+ }
+ 
++/** 等待 socket 重新可达（kill 之后 launchd 会按 ThrottleInterval 延迟重拉）；
++ *  超时返回 false，调用方按"未接管"继续走手动启动分支。 */
++export async function waitForSocket(
++  socketPath,
++  { timeoutMs = 8000, intervalMs = 500, probe = socketReachable, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {},
++) {
++  const deadline = Date.now() + timeoutMs
++  while (Date.now() < deadline) {
++    if (await probe(socketPath)) return true
++    await sleep(intervalMs)
++  }
++  return false
++}
++
++/** bundle 安装计划（纯函数，P1 v1.2 §11.1）：构建目录里的 .app → 安置到
++ *  ~/Applications（可见、稳定、非隐藏），并给出 launchd/GUI 应使用的路径。
++ *  `appsDir` 显式传入时覆盖默认（测试与非标准安装位置用）。 */
++export function bundlePlan({ homeDir, buildDir, appsDir = null, appPackaged = true } = {}) {
++  const targetAppsDir = appsDir ?? path.join(homeDir ?? '', APPS_DIR_NAME)
++  const bundled = (name) => path.join(targetAppsDir, name)
++  return {
++    appsDir: targetAppsDir,
++    // 构建产物（make-app.sh 的输出位置）
++    builtSettingsApp: path.join(buildDir, SETTINGS_APP_NAME),
++    builtDaemonApp: path.join(buildDir, DAEMON_APP_NAME),
++    // 安置后的位置
++    settingsApp: appPackaged ? bundled(SETTINGS_APP_NAME) : null,
++    daemonApp: appPackaged ? bundled(DAEMON_APP_NAME) : null,
++    daemonExecutable: appPackaged
++      ? path.join(bundled(DAEMON_APP_NAME), 'Contents', 'MacOS', DAEMON_EXE_NAME)
++      : null,
++    settingsExecutable: appPackaged
++      ? path.join(bundled(SETTINGS_APP_NAME), 'Contents', 'MacOS', PANEL_EXE_NAME)
++      : null,
++  }
++}
++
++/** 选择 daemon 启动路径：bundle 就位 → 用 bundle 内可执行（权限条目才带名字
++ *  与图标）；否则退回裸二进制并如实告警（`viaBundle=false`）。纯函数，
++ *  文件系统可达性由注入的 `exists` 决定，便于单测。 */
++export function daemonLaunchPath({ plan, bareBin, exists = fs.existsSync } = {}) {
++  const bundled = plan?.daemonExecutable ?? null
++  if (bundled && exists(bundled)) {
++    return { path: bundled, viaBundle: true }
++  }
++  return { path: bareBin, viaBundle: false }
++}
++
++/** 设置面板启动路径：同上，优先 bundle。 */
++export function settingsLaunchPath({ plan, bareBin, exists = fs.existsSync } = {}) {
++  const bundled = plan?.settingsExecutable ?? null
++  if (bundled && exists(bundled)) {
++    return { path: bundled, viaBundle: true }
++  }
++  return { path: bareBin, viaBundle: false }
++}
++
++/** 从 `ps -Ao pid=,comm=` 文本里挑出指定可执行名的进程 PID（纯函数）。
++ *  TCC 席位按进程身份记账，多实例并存时"系统设置里看到的条目"与"实际服务
++ *  socket 的实例"可能不是同一个进程——旧构建实例必须先收拢再授权。 */
++export function pidsFromPs(psOutput, { exeName, selfPid = process.pid } = {}) {
++  const pids = []
++  for (const line of String(psOutput ?? '').split('\n')) {
++    const trimmed = line.trim()
++    if (!trimmed) continue
++    const separator = trimmed.indexOf(' ')
++    if (separator <= 0) continue
++    const pid = Number(trimmed.slice(0, separator))
++    const command = trimmed.slice(separator + 1).trim()
++    if (!Number.isInteger(pid) || pid <= 0) continue
++    if (pid === selfPid) continue
++    if (path.basename(command) === exeName) pids.push(pid)
++  }
++  return pids
++}
++
++export function daemonPidsFromPs(psOutput, { selfPid = process.pid } = {}) {
++  return pidsFromPs(psOutput, { exeName: DAEMON_EXE_NAME, selfPid })
++}
++
++export function panelPidsFromPs(psOutput, { selfPid = process.pid } = {}) {
++  return pidsFromPs(psOutput, { exeName: PANEL_EXE_NAME, selfPid })
++}
++
++/** 按可执行名列出在跑的进程 PID（副作用层：读 `ps`，解析交给纯函数）。 */
++export function listRunningPids(exeName, { spawn = spawnSync } = {}) {
++  const result = spawn('ps', ['-Ao', 'pid=,comm='], { encoding: 'utf8' })
++  if (result.status !== 0) {
++    return []
++  }
++  return pidsFromPs(result.stdout, { exeName })
++}
++
++/** 向指定 PID 发 SIGTERM（daemon 侧装有信号处理 → 清理 socket 后退出；
++ *  launchd 托管时异常退出会按新 plist 重新拉起）。1s 后仍存活的补 SIGKILL：
++ *  实测存在收不到/不响应 SIGTERM 的旧 daemon 实例（主循环未跑起来时
++ *  SIG_IGN 生效而 handler 永不执行），它们占着 socket 却是死身份，必须清掉。 */
++export function terminatePids(pids, { spawn = spawnSync } = {}) {
++  const kill = (pid, signal) => spawn('kill', signal ? ['-' + signal, String(pid)] : [String(pid)])
++  for (const pid of pids) kill(pid)
++  spawn('sleep', ['1'])
++  const forced = []
++  for (const pid of pids) {
++    if (kill(pid, '0').status === 0) {
++      kill(pid, '9')
++      forced.push(pid)
++    }
++  }
++  return { terminated: [...pids], forced }
++}
++
++/** 把 make-app.sh 的两个 bundle 安置到 ~/Applications（覆盖式，幂等）。
++ *  返回实际安置的条目；源缺失即跳过（--no-app 或构建产物不全时不报错）。 */
++export function installBundles({ plan, exists = fs.existsSync, remove = fs.rmSync, copy = fs.cpSync, mkdir = fs.mkdirSync } = {}) {
++  const installed = []
++  if (!plan?.appsDir) return installed
++  mkdir(plan.appsDir, { recursive: true })
++  const pairs = [
++    [plan.builtSettingsApp, plan.settingsApp],
++    [plan.builtDaemonApp, plan.daemonApp],
++  ]
++  for (const [source, target] of pairs) {
++    if (!source || !target || !exists(source)) continue
++    remove(target, { recursive: true, force: true })
++    copy(source, target, { recursive: true })
++    installed.push(target)
++  }
++  return installed
++}
++
+ /** 生成 launchd 用户代理 plist（纯函数，零副作用；XML 转义防路径注入）。
+  *  KeepAlive 采用 SuccessfulExit=false：仅异常退出时由 launchd 重启，
+  *  避免正常 shutdown 也被反复拉起。 */
+@@ -322,6 +467,46 @@ export function startDetached(binPath, args, logPath) {
+   return child.pid
+ }
+ 
++/** bundle 形态的 `open` 参数（纯函数）。
++ *  为什么走 `open -a`：把进程登记为那个 .app 的主进程（LaunchServices 里有
++ *  这条记录，系统设置的「+」选择器与拖拽才认它），并且
++ *  `-g` = 不抢焦点（安装不该把窗口顶到用户面前），`-n` = 绕开"同 bundle 复用
++ *  已运行实例"，确保起的是刚安置好的这份产物。
++ *  如实边界：条目在权限列表里的具体渲染（名字/图标）仍需真机目视确认，
++ *  本函数只保证启动路径与 bundle 身份一致。 */
++export function bundleLaunchArgs({ appPath, args = [], background = true }) {
++  return [
++    ...(background ? ['-g'] : []),
++    '-n',
++    '-a',
++    appPath,
++    ...(args.length > 0 ? ['--args', ...args] : []),
++  ]
++}
++
++/** daemon 启动命令（纯函数）：bundle 形态经 open，裸二进制形态直接 exec。 */
++export function daemonStartCommand({ daemonLaunch, daemonApp = null, socketPath }) {
++  const socketArgs = ['--socket-path', socketPath]
++  if (daemonLaunch.viaBundle && daemonApp) {
++    return {
++      launchPath: '/usr/bin/open',
++      args: bundleLaunchArgs({ appPath: daemonApp, args: socketArgs }),
++    }
++  }
++  return { launchPath: daemonLaunch.path, args: socketArgs }
++}
++
++/** 设置面板启动命令（纯函数），口径同 daemon。 */
++export function guiStartCommand({ guiLaunch, settingsApp = null }) {
++  if (guiLaunch.viaBundle && settingsApp) {
++    return {
++      launchPath: '/usr/bin/open',
++      args: bundleLaunchArgs({ appPath: settingsApp }),
++    }
++  }
++  return { launchPath: guiLaunch.path, args: [] }
++}
++
+ /** 打印安装历史步骤日志（消歧：与 daemon 日志文件区分）。 */
+ export function printStep(message, pending = false) {
+   const prefix = pending ? paint('⣾  ', 'cyan') : paint('✔  ', 'green')
+@@ -339,8 +524,11 @@ export function usageText() {
+     '  --repo <目录>      指定项目根目录（默认自动向上查找）',
+     '  --no-prompt        跳过每步确认（脚本/自动化场景）',
+     '  --no-daemon        不启动 glasspaned',
++    '  --replace-daemon   先结束已在跑的 glasspaned 实例（旧构建的 daemon 会继续占',
++    '                     socket，让系统设置里的授权条目与实际服务实例对不上）',
+     '  --no-gui           不打开 glasspane-settings GUI',
+-    '  --no-app           不打包 GlassPane.app（仅裸二进制产物）',
++    '  --no-app           不打包/安置 .app（仅裸二进制产物；权限条目将只显示文件',
++    '                     名且无图标，见 P1 v1.2 §11.1）',
+     '  --no-launchd       不注册开机自启（launchd bootstrap）',
+     '  --skip-build       跳过 npm/tsc/swift 编译（已构建过时使用）',
+     '  -h, --help         显示本帮助',
+@@ -367,8 +555,20 @@ export function mcpClientConfigSnippet({ rootDir, socketPath }) {
+   )
+ }
+ 
+-/** 安装完成后的使用说明（§34.2 步骤 8：mcp-shell 接入 + 授权/维护提示）。 */
+-export function nextStepsText({ rootDir, socketPath, guiOpened }) {
++/** 安装完成后的使用说明（§34.2 步骤 8：mcp-shell 接入 + 授权/维护提示）。
++ *  `daemon` 描述实际启动形态（P1 v1.2 §11.1）：bundle 形态下系统设置权限列表里
++ *  出现带图标的「GlassPane Daemon」，裸二进制形态只出现文件名——文案必须与真实
++ *  形态一致，否则用户会在面板里找一个不存在的条目。 */
++export function nextStepsText({
++  rootDir,
++  socketPath,
++  guiOpened,
++  daemon = { viaBundle: false, path: null },
++  settingsApp = null,
++}) {
++  const settingsAppHint =
++    settingsApp ?? path.join(rootDir, 'engine', '.build', 'release', SETTINGS_APP_NAME)
++  const entryName = daemon.viaBundle ? 'GlassPane Daemon' : 'glasspaned'
+   return [
+     paint('后续使用说明', 'bold'),
+     '',
+@@ -376,13 +576,21 @@ export function nextStepsText({ rootDir, socketPath, guiOpened }) {
+     '',
+     mcpClientConfigSnippet({ rootDir, socketPath }),
+     '',
+-    '2. TCC 权限（辅助功能/输入监控/屏幕录制/开发者工具）——授权勾选必须人工，无程序化路径（P1 v1.2 §10.1）。',
++    '2. TCC 权限（辅助功能/输入监控/屏幕录制/开发者工具）：授权对象是 **daemon 进程**',
++    '   而不是设置窗口；授权勾选必须人工完成，无程序化路径（P1 v1.2 §10.1 / §11.2）。',
++    daemon.viaBundle
++      ? '   在系统设置的对应权限列表里应能看到「GlassPane Daemon」（带图标，可用「+」选择或从 Finder 拖入）。'
++      : '   当前 daemon 是裸二进制形态，权限列表里只会显示文件名「glasspaned」（无图标，「+」选择器看不到隐藏目录）；重跑安装（默认打包 .app）可获得带图标的条目。',
+     guiOpened
+-      ? '   面板已打开：拖拽图标到对应权限卡即跳转系统设置面板。'
+-      : '   打开面板：open "' + path.join(rootDir, 'engine', '.build', 'release', 'GlassPane.app') + '"（拖拽图标即跳转系统设置面板）。',
++      ? '   面板已打开：点权限卡「授权」会让 daemon 以自身身份发起申请并跳转到对应系统面板。'
++      : `   打开面板：open "${settingsAppHint}"（点权限卡「授权」即由 daemon 自身发起申请）。`,
++    `   验证 daemon 自报的席位与主体：${daemon.path ?? path.join(rootDir, 'engine', '.build', 'release', DAEMON_EXE_NAME)} --permissions`,
++    '   口径提醒：daemon 必须由 launchd/登录项拉起，权限自报才等于真实席位；从终端或',
++    '   GUI 手动起的实例会继承启动者 app 的判定（真机实测：同 bundle 两种起法读数不同）。',
+     '3. daemon 已注册 launchd 开机自启（--no-launchd 可跳过）；维护命令：',
+     '   glasspaned --approval-audit / --approval-verify / --prune-evidence / --evidence-stats',
+-    '4. registry 发布形态（npx glasspane-mcp）挂 kernel Phase B（P4 §33.2 决策链），当前以本仓库产物为准。',
++    `4. entryName 核对：设置面板「Daemon 状态 → 主体」应与上面「${entryName}」一致；不一致说明连到了别的构建实例。`,
++    '5. registry 发布形态（npx glasspane-mcp）挂 kernel Phase B（P4 §33.2 决策链），当前以本仓库产物为准。',
+     '',
+   ].join('\n')
+ }
+@@ -409,10 +617,18 @@ export async function install({ options = parseArgs([]).options, env = process.e
+   }
+ 
+   const engineDir = path.join(rootDir, 'engine')
++  const buildDir = path.join(engineDir, '.build', 'release')
+   const socketPath = path.join(process.env.HOME ?? '', SOCKET_DIR_NAME, SOCKET_FILE_NAME)
+-  const daemonBin = path.join(engineDir, '.build', 'release', 'glasspaned')
+-  const settingsBin = path.join(engineDir, '.build', 'release', 'glasspane-settings')
++  const daemonBin = path.join(buildDir, 'glasspaned')
++  const settingsBin = path.join(buildDir, 'glasspane-settings')
+   const daemonLog = path.join(process.env.HOME ?? '', SOCKET_DIR_NAME, DAEMON_LOG_NAME)
++  // bundle 安置计划（P1 v1.2 §11.1）：--no-app 时 appPackaged=false，后续一律
++  // 回退裸二进制并如实告警。
++  const plan = bundlePlan({
++    homeDir: process.env.HOME ?? '',
++    buildDir,
++    appPackaged: options.app,
++  })
+ 
+   printStep(`项目根目录: ${rootDir}`)
+ 
+@@ -438,9 +654,35 @@ export async function install({ options = parseArgs([]).options, env = process.e
+     if (!fs.existsSync(settingsBin)) {
+       throw new Error(`设置面板产物不存在：${settingsBin}（可用 --no-app 跳过 .app 打包）`)
+     }
+-    printStep('打包 GlassPane.app（.build/release/GlassPane.app）……')
+-    await run('/bin/bash', [makeAppScript, settingsBin], { cwd: engineDir })
+-    printStep(`GlassPane.app 就绪：${path.join(engineDir, '.build', 'release', 'GlassPane.app')}`)
++    printStep('打包并签名 .app（GlassPane.app + GlassPane Daemon.app）……')
++    await run('/bin/bash', [
++      makeAppScript,
++      '--settings-bin', settingsBin,
++      '--daemon-bin', daemonBin,
++      '--out', buildDir,
++    ], { cwd: engineDir })
++    // 安置到 ~/Applications：TCC 条目要能被用户在系统设置的「+」选择器与
++    // Finder 里找到，隐藏目录 `.build` 里的产物做不到这一点（P1 v1.2 §11.1）。
++    const installed = installBundles({ plan })
++    for (const app of installed) {
++      printStep(`已安置：${app}`)
++    }
++    if (installed.length === 0) {
++      printStep('未安置任何 .app（make-app.sh 未产出 bundle），后续按裸二进制形态运行')
++    }
++  }
++
++  // daemon 实际启动路径：bundle 优先，裸二进制兜底（两者授权主体不同，
++  // 混用会让用户在系统设置里找不到对应条目）。
++  const daemonLaunch = daemonLaunchPath({ plan, bareBin: daemonBin })
++  if (!daemonLaunch.viaBundle) {
++    printStep(
++      paint(
++        '提醒：daemon 以裸二进制运行——系统设置权限列表里只会显示文件名「glasspaned」，'
++        + '无图标且「+」选择器看不到隐藏目录（去掉 --no-app 重跑可获得带图标的「GlassPane Daemon」）',
++        'yellow',
++      ),
++    )
+   }
+ 
+   // 开机自启先于手工启动注册：bootstrap 触发 RunAtLoad 会立即拉起 daemon，
+@@ -449,12 +691,12 @@ export async function install({ options = parseArgs([]).options, env = process.e
+     const launchAgentsDir = path.join(process.env.HOME ?? '', ...LAUNCHD_DIR_NAME.split('/'))
+     const plistPath = path.join(launchAgentsDir, LAUNCHD_FILE_NAME)
+     fs.mkdirSync(launchAgentsDir, { recursive: true })
+-    if (!fs.existsSync(daemonBin)) {
+-      throw new Error(`daemon 产物不存在：${daemonBin}（开机自启指向的二进制缺失）`)
++    if (!fs.existsSync(daemonLaunch.path)) {
++      throw new Error(`daemon 产物不存在：${daemonLaunch.path}（开机自启指向的可执行缺失）`)
+     }
+     const plistXml = launchdPlistString({
+       label: LAUNCHD_LABEL,
+-      daemonBin,
++      daemonBin: daemonLaunch.path,
+       socketPath,
+       logPath: daemonLog,
+     })
+@@ -467,30 +709,70 @@ export async function install({ options = parseArgs([]).options, env = process.e
+   }
+ 
+   if (options.daemon) {
+-    if (!fs.existsSync(daemonBin)) {
+-      throw new Error(`daemon 产物不存在：${daemonBin}（请勿在未构建时使用 --skip-build 启动 daemon）`)
++    if (!fs.existsSync(daemonLaunch.path)) {
++      throw new Error(`daemon 产物不存在：${daemonLaunch.path}（请勿在未构建时使用 --skip-build 启动 daemon）`)
++    }
++    let relaunchedByLaunchd = false
++    const staleDaemons = listRunningPids(DAEMON_EXE_NAME)
++    const stalePanels = listRunningPids(PANEL_EXE_NAME)
++    if (staleDaemons.length > 0 || stalePanels.length > 0) {
++      const summary = `daemon ${staleDaemons.join(',') || '无'}｜面板 ${stalePanels.join(',') || '无'}`
++      if (options.replaceDaemon) {
++        const result = terminatePids([...staleDaemons, ...stalePanels])
++        printStep(
++          result.forced.length > 0
++            ? `既有实例已收拢（SIGTERM 未生效、已强杀：${result.forced.join(', ')}）`
++            : `已结束既有实例：${result.terminated.join(', ')}`,
++        )
++        // launchd 托管时异常退出会按新 plist 重拉（ThrottleInterval 最长 5s）。
++        // 必须等它把 socket 接回去再决定要不要手动起——否则会同时存在两个
++        // daemon 身份（真机踩过：launchd 实例与被抢走 socket 的手动实例并存）。
++        if (staleDaemons.length > 0 && options.launchd) {
++          relaunchedByLaunchd = await waitForSocket(socketPath)
++          if (relaunchedByLaunchd) {
++            printStep('launchd 已按新配置重新拉起 daemon')
++          }
++        }
++      } else {
++        printStep(
++          paint(
++            `检测到旧实例在跑（${summary}）：多实例会让系统设置里的授权条目与实际服务实例对不上；`
++            + '加 --replace-daemon 可一并收拢',
++            'yellow',
++          ),
++        )
++      }
+     }
+-    if (await socketReachable(socketPath)) {
+-      printStep(`daemon 已在监听 ${socketPath}，跳过启动`)
++    if (relaunchedByLaunchd || await socketReachable(socketPath)) {
++      printStep(`daemon 已在监听 ${socketPath}，跳过启动（若为旧构建实例，用 --replace-daemon 重跑）`)
+     } else {
+-      printStep(`启动 glasspaned（日志: ${daemonLog}）……`)
+-      const pid = startDetached(daemonBin, ['--socket-path', socketPath], daemonLog)
+-      printStep(`glasspaned 已后台启动，PID ${pid}`)
++      const start = daemonStartCommand({ daemonLaunch, daemonApp: plan.daemonApp, socketPath })
++      printStep(`启动 glasspaned（${daemonLaunch.viaBundle ? 'bundle 形态，经 open 登记主进程' : '裸二进制形态'}，日志: ${daemonLog}）……`)
++      const pid = startDetached(start.launchPath, start.args, daemonLog)
++      printStep(`glasspaned 启动命令已发出，PID ${pid}`)
+     }
+   }
+ 
+   let guiOpened = false
+   if (options.gui) {
+-    if (!fs.existsSync(settingsBin)) {
+-      throw new Error(`设置面板产物不存在：${settingsBin}`)
++    const guiLaunch = settingsLaunchPath({ plan, bareBin: settingsBin })
++    if (!fs.existsSync(guiLaunch.path)) {
++      throw new Error(`设置面板产物不存在：${guiLaunch.path}`)
+     }
+-    printStep(`打开 glasspane-settings 设置面板（权限拖拽引导）……`)
+-    startDetached(settingsBin, [], daemonLog)
++    const guiStart = guiStartCommand({ guiLaunch, settingsApp: plan.settingsApp })
++    printStep(`打开设置面板（${guiLaunch.viaBundle ? 'GlassPane.app，经 open 登记主进程' : '裸二进制'}，权限引导）……`)
++    startDetached(guiStart.launchPath, guiStart.args, daemonLog)
+     guiOpened = true
+   }
+ 
+   printStep('安装完成。')
+-  process.stdout.write(`\n${nextStepsText({ rootDir, socketPath, guiOpened })}\n`)
++  process.stdout.write(`\n${nextStepsText({
++    rootDir,
++    socketPath,
++    guiOpened,
++    daemon: daemonLaunch,
++    settingsApp: plan.settingsApp ?? undefined,
++  })}\n`)
+ }
+ 
+ /** 入口守卫：直接用 node 运行本文件时才走安装流程（测试导入仅取函数）。 */
+diff --git a/kernel/schemas/evidence-pack.schema.json b/kernel/schemas/evidence-pack.schema.json
+index a138600c..d8ece398 100644
+--- a/kernel/schemas/evidence-pack.schema.json
++++ b/kernel/schemas/evidence-pack.schema.json
+@@ -113,10 +113,16 @@
+           }
+         },
+         "handlerProbe": {
+-          "type": "null"
++          "oneOf": [
++            { "type": "null" },
++            { "$ref": "#/$defs/handlerProbeSignal" }
++          ]
+         },
+         "stateDiff": {
+-          "type": "null"
++          "oneOf": [
++            { "type": "null" },
++            { "$ref": "#/$defs/stateDiffSignal" }
++          ]
+         },
+         "pixelDiff": {
+           "type": "object",
+@@ -206,6 +212,66 @@
+       "type": "string",
+       "pattern": "^[0-9a-f]{32}$"
+     },
++    "handlerProbeSignal": {
++      "type": "object",
++      "additionalProperties": false,
++      "required": ["probeVersion", "hitCount", "handlers", "lateCount"],
++      "properties": {
++        "probeVersion": {
++          "type": "string",
++          "minLength": 1,
++          "maxLength": 64
++        },
++        "hitCount": {
++          "type": "integer",
++          "minimum": 0
++        },
++        "handlers": {
++          "type": "array",
++          "maxItems": 32,
++          "items": {
++            "type": "object",
++            "additionalProperties": false,
++            "required": ["file", "line"],
++            "properties": {
++              "file": { "type": "string", "minLength": 1, "maxLength": 512 },
++              "line": { "type": "integer", "minimum": 0 }
++            }
++          }
++        },
++        "lateCount": {
++          "type": "integer",
++          "minimum": 0
++        }
++      }
++    },
++    "stateDiffSignal": {
++      "type": "object",
++      "additionalProperties": false,
++      "required": ["source", "changed", "entries"],
++      "properties": {
++        "source": {
++          "enum": ["z1-macro", "z2-mirror", "z3-kvc"]
++        },
++        "changed": {
++          "type": "boolean"
++        },
++        "entries": {
++          "type": "array",
++          "maxItems": 64,
++          "items": {
++            "type": "object",
++            "additionalProperties": false,
++            "required": ["key", "before", "after"],
++            "properties": {
++              "key": { "type": "string", "minLength": 1, "maxLength": 512 },
++              "before": { "type": "string", "maxLength": 1024 },
++              "after": { "type": "string", "maxLength": 1024 }
++            }
++          }
++        }
++      }
++    },
+     "bounds": {
+       "type": "object",
+       "additionalProperties": false,
+diff --git a/kernel/src/evidence-pack.ts b/kernel/src/evidence-pack.ts
+index 53b78236..e53b811e 100644
+--- a/kernel/src/evidence-pack.ts
++++ b/kernel/src/evidence-pack.ts
+@@ -92,12 +92,43 @@ export const ActSignalSchema = z.strictObject({
+ });
+ export type ActSignal = z.infer<typeof ActSignalSchema>;
+ 
++/** P6 §3.1: Z1 handler probe signal — present iff a probe connection served
++ * the act window; null stays the honest absence marker (Z5-only form). */
++export const HandlerRefSchema = z.strictObject({
++  file: z.string().min(1).max(512),
++  line: z.number().int().min(0)
++});
++export type HandlerRef = z.infer<typeof HandlerRefSchema>;
++
++export const HandlerProbeSignalSchema = z.strictObject({
++  probeVersion: z.string().min(1).max(64),
++  hitCount: z.number().int().min(0),
++  handlers: z.array(HandlerRefSchema).max(32),
++  lateCount: z.number().int().min(0)
++});
++export type HandlerProbeSignal = z.infer<typeof HandlerProbeSignalSchema>;
++
++export const StateEntrySchema = z.strictObject({
++  key: z.string().min(1).max(512),
++  before: z.string().max(1024),
++  after: z.string().max(1024)
++});
++export type StateEntry = z.infer<typeof StateEntrySchema>;
++
++export const StateDiffSignalSchema = z.strictObject({
++  source: z.enum(["z1-macro", "z2-mirror", "z3-kvc"]),
++  changed: z.boolean(),
++  entries: z.array(StateEntrySchema).max(64)
++});
++export type StateDiffSignal = z.infer<typeof StateDiffSignalSchema>;
++
+ export const SignalsSchema = z.strictObject({
+   act: ActSignalSchema,
+   axEvent: AxEventSignalSchema.optional(),
+-  // Z5 channel has no in-process probes: explicit null is the honest boundary.
+-  handlerProbe: z.null(),
+-  stateDiff: z.null(),
++  // Z5 channel has no in-process probes: explicit null is the honest boundary;
++  // P6 §3.1 opens the object alternative once a GlassPaneProbe connects.
++  handlerProbe: z.union([HandlerProbeSignalSchema, z.null()]),
++  stateDiff: z.union([StateDiffSignalSchema, z.null()]),
+   pixelDiff: PixelDiffSignalSchema.optional(),
+   responsiveness: ResponsivenessSignalSchema.optional(),
+   crash: CrashSignalSchema.optional()
+diff --git a/kernel/src/index.ts b/kernel/src/index.ts
+index 3f26cb63..36301359 100644
+--- a/kernel/src/index.ts
++++ b/kernel/src/index.ts
+@@ -34,6 +34,10 @@ export {
+   ResponsivenessSignalSchema,
+   CrashSignalSchema,
+   ActSignalSchema,
++  HandlerRefSchema,
++  HandlerProbeSignalSchema,
++  StateEntrySchema,
++  StateDiffSignalSchema,
+   SignalsSchema,
+   AttributionSchema,
+   CircuitBreakerSchema,
+@@ -54,6 +58,10 @@ export {
+   type ResponsivenessSignal,
+   type CrashSignal,
+   type ActSignal,
++  type HandlerRef,
++  type HandlerProbeSignal,
++  type StateEntry,
++  type StateDiffSignal,
+   type Signals,
+   type Attribution,
+   type CircuitBreaker,
+diff --git a/kernel/test/evidence-pack.test.mjs b/kernel/test/evidence-pack.test.mjs
+index 610886e9..e027105c 100644
+--- a/kernel/test/evidence-pack.test.mjs
++++ b/kernel/test/evidence-pack.test.mjs
+@@ -79,10 +79,32 @@ test("negative: wrong schemaVersion const is rejected on both sides", () => {
+   assertBothSidesReject(broken, "schemaVersion const break");
+ });
+ 
+-test("negative: non-null handlerProbe is rejected on both sides (Z5 honest boundary)", () => {
++test("P6 §3.1: probe-carrying fixture (handlerProbe/stateDiff objects) passes ajv and zod", () => {
++  assertBothSidesAccept(readFixture("evidence-pack.ok-03.json"), "ok-03");
++});
++
++test("negative: malformed handlerProbe object is rejected on both sides (P6 oneOf shape)", () => {
+   const broken = structuredClone(base);
+   broken.signals.handlerProbe = { entered: [] };
+-  assertBothSidesReject(broken, "handlerProbe not null");
++  assertBothSidesReject(broken, "handlerProbe wrong shape");
++});
++
++test("negative: handlerProbe with unknown key is rejected on both sides", () => {
++  const broken = structuredClone(base);
++  broken.signals.handlerProbe = {
++    probeVersion: "gp-probe/0.1.0",
++    hitCount: 1,
++    handlers: [],
++    lateCount: 0,
++    extra: true
++  };
++  assertBothSidesReject(broken, "handlerProbe extra key");
++});
++
++test("negative: stateDiff with unknown source is rejected on both sides", () => {
++  const broken = structuredClone(base);
++  broken.signals.stateDiff = { source: "z9-magic", changed: true, entries: [] };
++  assertBothSidesReject(broken, "stateDiff unknown source");
+ });
+ 
+ test("negative: circuitBreaker level out of range is rejected on both sides", () => {
+diff --git a/kernel/test/roundtrip.test.mjs b/kernel/test/roundtrip.test.mjs
+index 36372d91..47951246 100644
+--- a/kernel/test/roundtrip.test.mjs
++++ b/kernel/test/roundtrip.test.mjs
+@@ -30,6 +30,12 @@ const FIXTURE_MATRIX = [
+     schema: EVIDENCE_PACK_JSON_SCHEMA,
+     parse: parseEvidencePack
+   },
++  {
++    // P6 §3.1: probe-carrying pack (handlerProbe/stateDiff null→object).
++    file: "evidence-pack.ok-03.json",
++    schema: EVIDENCE_PACK_JSON_SCHEMA,
++    parse: parseEvidencePack
++  },
+   {
+     file: "decision-log-entry.ok-01.json",
+     schema: DECISION_LOG_ENTRY_JSON_SCHEMA,
+diff --git a/mcp-shell/src/tools.ts b/mcp-shell/src/tools.ts
+index 9fba05d8..a918ed33 100644
+--- a/mcp-shell/src/tools.ts
++++ b/mcp-shell/src/tools.ts
+@@ -101,6 +101,10 @@ export const RestoreArgs = z.strictObject({
+ });
+ export type RestoreArgs = z.infer<typeof RestoreArgs>;
+ 
++/** P6 §5.4: probe connectivity query takes no arguments. */
++export const ProbeStatusArgs = z.strictObject({});
++export type ProbeStatusArgs = z.infer<typeof ProbeStatusArgs>;
++
+ /** Report format selector shared by the two audit tools (spec v1.3 §10.3). */
+ const ReportFormatSchema = z.enum(["html", "markdown"]).default("markdown");
+ 
+@@ -321,6 +325,17 @@ export const TOOL_SPECS: readonly ToolSpec[] = [
+     },
+     validate: zodBridge(RestoreArgs),
+   },
++  {
++    name: "gp_probe_status",
++    description: "List GlassPaneProbe connections (pid, capabilities, events seen) and whether the attached app has a live probe — probe presence is what makes T4/T5/T7/T8 verdicts and tier-1 checkpoint restores decidable.",
++    engineMethod: "probe_status",
++    inputSchema: {
++      type: "object",
++      additionalProperties: false,
++      properties: {},
++    },
++    validate: zodBridge(ProbeStatusArgs),
++  },
+   {
+     name: "gp_export_evidence",
+     description: "Render one operation's evidence pack as a human-readable report (HTML or Markdown) for the developer audit view.",
+diff --git a/mcp-shell/test/dispatch.test.mjs b/mcp-shell/test/dispatch.test.mjs
+index 1d4ee2c1..24d6f0eb 100644
+--- a/mcp-shell/test/dispatch.test.mjs
++++ b/mcp-shell/test/dispatch.test.mjs
+@@ -39,14 +39,15 @@ test("ping returns empty result", async () => {
+   assert.deepEqual(response.result, {});
+ });
+ 
+-test("tools/list returns the thirteen tools", async () => {
++test("tools/list returns the fourteen tools", async () => {
+   const { server } = makeServer();
+   const response = await server.handleLine(enq({ jsonrpc: "2.0", id: 3, method: "tools/list" }));
+   const names = response.result.tools.map((tool) => tool.name);
+-  assert.equal(names.length, 13);
++  assert.equal(names.length, 14);
+   assert.ok(names.includes("gp_attach"));
+   assert.ok(names.includes("gp_snapshot"));
+   assert.ok(names.includes("gp_restore"));
++  assert.ok(names.includes("gp_probe_status"));
+   assert.ok(names.includes("gp_export_evidence"));
+   assert.ok(names.includes("gp_recent_reports"));
+   assert.ok(names.includes("gp_project_list"));
+diff --git a/mcp-shell/test/tools.test.mjs b/mcp-shell/test/tools.test.mjs
+index 9c1a3e59..3ad356dd 100644
+--- a/mcp-shell/test/tools.test.mjs
++++ b/mcp-shell/test/tools.test.mjs
+@@ -18,16 +18,17 @@ test("tools/list shape: eleven tools with expected names and methods", () => {
+     "gp_last_evidence",
+     "gp_snapshot",
+     "gp_restore",
++    "gp_probe_status",
+     "gp_export_evidence",
+     "gp_recent_reports",
+     "gp_project_list",
+     "gp_project_set",
+     "gp_project_get",
+   ]);
+-  assert.equal(TOOL_BY_NAME.size, 13);
++  assert.equal(TOOL_BY_NAME.size, 14);
+   assert.deepEqual(
+     TOOL_SPECS.map((s) => s.engineMethod),
+-    ["attach", "observe", "act", "assert_element", "diagnose", "last_evidence", "snapshot", "restore", "export_evidence", "recent_reports", "project_list", "project_set", "project_get"],
++    ["attach", "observe", "act", "assert_element", "diagnose", "last_evidence", "snapshot", "restore", "probe_status", "export_evidence", "recent_reports", "project_list", "project_set", "project_get"],
+   );
+   assert.equal(TOOL_SPECS.every((s) => s.name.startsWith("gp_")), true);
+ });
+@@ -105,6 +106,48 @@ test("last_evidence passes through a valid evidence pack (spec §6.3)", async ()
+   assert.equal(outcome.content.length, 1);
+ });
+ 
++test("last_evidence passes through a probe-carrying pack (P6 §3.1 null→object)", async () => {
++  const { engine, io } = makeEngine();
++  const lv = TOOL_BY_NAME.get("gp_last_evidence");
++  const promise = executeTool(lv, {}, engine);
++  io.respond({
++    evidencePack: {
++      schemaVersion: "glasspane.evidence/0.1-draft",
++      operationId: "op_0123456789ABCDEFGHJKMNPQRS",
++      createdAt: "2026-09-19T00:00:00.000Z",
++      attribution: { level: "strong", contaminated: false },
++      circuitBreaker: { level: 0 },
++      signals: {
++        act: { selector: { role: "AXButton" }, action: "press", actConfirmed: true },
++        handlerProbe: {
++          probeVersion: "gp-probe/0.1.0",
++          hitCount: 1,
++          handlers: [{ file: "probe-demo/ProbeDemoApp.swift", line: 64 }],
++          lateCount: 0,
++        },
++        stateDiff: { source: "z3-kvc", changed: true, entries: [{ key: "demo.count", before: "0", after: "1" }] },
++      },
++      assertion: null,
++      diagnosis: null,
++    },
++  });
++  const outcome = await promise;
++  assert.equal(outcome.isError, false);
++  assert.ok(outcome.content[0].text.includes("gp-probe/0.1.0"));
++});
++
++test("gp_probe_status forwards an argument-less probe_status call (P6 §5.4)", async () => {
++  const { engine, io } = makeEngine();
++  const tool = TOOL_BY_NAME.get("gp_probe_status");
++  const promise = executeTool(tool, {}, engine);
++  const frame = io.lastFrame();
++  assert.equal(frame.method, "probe_status");
++  io.respond({ probes: [{ pid: 4242, appName: "probe-demo", probeVersion: "gp-probe/0.1.0", capabilities: ["z1", "z3", "checkpoint"], eventsSeen: 7 }], attachedHasProbe: true });
++  const outcome = await promise;
++  assert.equal(outcome.isError, false);
++  assert.ok(outcome.content[0].text.includes("attachedHasProbe"));
++});
++
+ test("last_evidence rejects a schema-violating pack as isError (spec §6.3)", async () => {
+   const { engine, io } = makeEngine();
+   const lv = TOOL_BY_NAME.get("gp_last_evidence");
+diff --git "a/specs/GlassPane_P1_\345\256\236\346\226\275\350\247\204\346\240\274_v1.2_GUI\350\256\276\347\275\256\351\235\242\346\235\277.md" "b/specs/GlassPane_P1_\345\256\236\346\226\275\350\247\204\346\240\274_v1.2_GUI\350\256\276\347\275\256\351\235\242\346\235\277.md"
+index 119b403d..1ea4d1ab 100644
+--- "a/specs/GlassPane_P1_\345\256\236\346\226\275\350\247\204\346\240\274_v1.2_GUI\350\256\276\347\275\256\351\235\242\346\235\277.md"
++++ "b/specs/GlassPane_P1_\345\256\236\346\226\275\350\247\204\346\240\274_v1.2_GUI\350\256\276\347\275\256\351\235\242\346\235\277.md"
+@@ -239,7 +239,10 @@ P1 首批覆盖 SCK 迁移+屏幕录制权限 onboarding（CLI 形态），批
+ 诚实边界（不可规避，仅声明与引导）：
+ 
+ - TCC 授权**只能由用户在系统设置里手动完成**，任何程序都不能替你勾选开关。拖拽的语义是"替你精确导航到正确面板"，不是"替你授权"。
+-- **开发者工具（Automation）无系统总开关**，由触发动作自动弹窗询问；UI 恒为 unverifiable，不做假点亮。
++- **开发者工具**：~~无系统总开关~~（2026-09-19 真机核对修正——「隐私与安全性 > 开发者工具」
++  面板存在且可勾选，LLDB attach 的授权就落在这里；旧版把它与 Apple Events 的 Automation
++  面板混为一谈）。修正后仍成立的诚实边界是：**该权限的状态无公开查询接口**，UI 恒为
++  unverifiable，不做假点亮。
+ - 拖拽源在二进制直跑（非 .app bundle）时只提供纯文本 "GlassPane"；落点同时接受 fileURL（.app bundle，读 Info.plist 可读名）与纯文本两种 provider，名称解析失败时缺省 GlassPane。
+ 
+ ### 10.2 落点 → 面板映射（单一真源）
+@@ -249,7 +252,7 @@ P1 首批覆盖 SCK 迁移+屏幕录制权限 onboarding（CLI 形态），批
+ | 辅助功能 | `com.apple.preference.security?Privacy_Accessibility` | 开关 + 白名单 |
+ | 输入监控 | `com.apple.preference.security?Privacy_ListenEvent` | 首次打开开关需重启 app 生效（文案声明） |
+ | 屏幕录制 | `com.apple.preference.security?Privacy_ScreenCapture` | 三态可查 |
+-| 开发者工具 | `com.apple.preference.security?Privacy_Automation` | 仅 Apple Events 的询问面板，不可枚举 |
++| 开发者工具 | `com.apple.preference.security?Privacy_DeveloperTools` | 真机核对修正：LLDB attach 的入口（`Privacy_Automation` 是 Apple Events，另一主体）；状态仍不可枚举 |
+ 
+ 映射与文案集中在 `engine/Sources/GlassPaneEngine/PermissionStatus.swift → PermissionGuide`（纯函数，无系统 API 依赖，可单测）；`SettingsModel`（SwiftUI 壳）仅做编排（`handleDrop`、`pollPermissions`、`pendingGuide*` 状态）。
+ 
+@@ -257,11 +260,113 @@ P1 首批覆盖 SCK 迁移+屏幕录制权限 onboarding（CLI 形态），批
+ 
+ | 编号 | 验收项 | 通过标准 | 状态 |
+ |---|---|---|---|
+-| P1-G1 | 面板深链映射单测 | `systemPaneURL(for:)` 四类返回既定的深链且互不重复；`instruction(for:droppedName:)` 含被拖入名、developerTools 文案含"无系统总开关"且无"变绿"暗示 | ✓ 已实现并单测通过（2026-09-19，`PermissionGuideTests` 10 用例） |
++| P1-G1 | 面板深链映射单测 | `systemPaneURL(for:)` 四类返回既定的深链且互不重复；`instruction(for:droppedName:)` 含被拖入名、developerTools 文案声明"状态未验证不伪造"且无"变绿"暗示 | ✓ 已实现并单测通过（2026-09-19，`PermissionGuideTests` 10 用例；同日按 §11.5 真机核对把 developerTools 深链与文案从 Automation 改为开发者工具面板） |
+ | P1-G2 | 拖拽落点 | 顶部横幅可拖（.onDrag 纯文本 GlassPane）；四张权限卡整卡接受 fileURL 与 plainText，落点悬停高亮；落下即打开对应系统面板 + 展示引导横幅 | ✓ 已实现；真机人工冒烟见 smoke.md（自动模拟拖拽不可行，人工目视确认） |
+ | P1-G3 | 轮询自动点亮 | 面板 onAppear 起 1s 轮询 `pollPermissions()`，权限全部 granted/unverifiable 自停；中途撤销授权如实回退 | ✓ 已实现（AX trust / CG preflight 均为廉价本地查询，1s 不构成负担）；人工授权冒烟见 smoke.md |
+ | P1-G4 | 壳编译与回归 | `swift build` 0 error；engine 单测全绿（新增 10 用例，全量 294 用例 0 失败 1 opt-in 跳过） | ✓ 2026-09-19 |
+ 
+ ### 10.4 与安装器联动
+ 
+-拖拽引导是 `npm` 一键安装流程（P4 §34）的最后一步：安装器编译完成后自动启动 daemon 并打开 glasspane-settings GUI，用户直接面对拖拽引导横幅，无需理解路径/命令细节。
+\ No newline at end of file
++拖拽引导是 `npm` 一键安装流程（P4 §34）的最后一步：安装器编译完成后自动启动 daemon 并打开 glasspane-settings GUI，用户直接面对拖拽引导横幅，无需理解路径/命令细节。
++---
++
++## 11. 权限主体与产物身份（v1.2 追加，2026-09-19）
++
++§10 的拖拽引导在真机上不成立：用户在系统设置的权限列表里**找不到 GlassPane 这一行**，
++也无法用「+」手动添加。根因不在跳转，而在"谁在申请权限"与"以什么身份申请"。本节把
++实测到的三条机制固化为规格，并据此重设权限卡的状态真源与申请路径。
++
++### 11.1 TCC 主体机制（真机实测，非推测）
++
++| # | 结论 | 实测方法 | 后果 |
++|---|---|---|---|
++| 1 | **席位按进程身份记账**，裸二进制的身份即其路径：`/Volumes/…/.build/release/glasspaned` 的输入监控席位在 launchd 上下文下为 `granted`，同内容副本放 `/tmp` 则为 `notDetermined` | `glasspaned --check-input-permission` 分别在原路径与副本路径执行 | 换路径/清 `.build` = 授权蒸发；同路径重编译不受影响 |
++| 2 | **无 bundle 身份的进程会继承父 app 的判定**：同一未授权副本，从已授权终端启动报 `granted`，改由 `launchctl submit` 起（父=launchd）报 `notDetermined` | 同副本双上下文对照 | 终端里跑 `--guide-screen-permission` 会把席位记到终端头上；面板/CLI 显示的"已授权"可能是借来的 |
++| 3 | **只 `cp` 不重签的 .app 不成立 TCC 客户端**：旧 `make-app.sh` 产物 `codesign --verify` 报 `code has no resources but signature indicates they must be present`，`Identifier=glasspane-settings ≠ CFBundleIdentifier`、`Info.plist=not bound` | `codesign -dvvv` / `--verify --strict` | 点授权后系统设置里什么都不出现；「+」选择器亦不认该 bundle |
++
++| 4 | **同一个 bundle 身份，起法不同 → 自报读数不同**：由 `open`（责任链落在终端 app）
++  起的 daemon 自报 `accessibility=granted / inputMonitoring=granted / screenRecording=notDetermined`；
++  同一 bundle 由 `launchctl kickstart` 起的 daemon 自报 `accessibility=notDetermined /
++  inputMonitoring=notDetermined / screenRecording=granted`（用户为「GlassPane Daemon」
++  真实勾选的只有屏幕录制） | `hello` 对照（见 smoke.md） |
++
++推论（据此设计）：`hello` 的自报只在 **daemon 的责任上下文是它自己**时才等于真实席位，
++因此交付形态必须是 launchd/登录项拉起；终端或从 GUI 手动起 daemon 时，面板读数可能仍是
++借来的（安装器文案须声明这一点）。权限列表要出现**带名字带图标**的可选条目，daemon 必须是"签名有效的
++bundle 主可执行"；`identifier` 形态的 designated requirement（不含 cdhash）才能让授权
++跨重编译存活——`codesign --force --sign - --identifier <id> -r='designated =>
++identifier "<id>"'` 实测可通过 `--verify --strict`。
++
++### 11.2 状态真源与申请路径的重新分工
++
++| 面 | v1.2 §6 原设计 | §11 修正 |
++|---|---|---|
++| 卡片状态 | 面板进程内调 `AXIsProcessTrusted()` / `CGPreflight*` | **daemon 自报**：`hello` 结果新增 `identity` + `permissions`（增量字段，不新增方法名、不动方法表白名单，§6.5 约束不破）；面板读不到即 `unverifiable` + 注记，绝不代测 |
++| 申请动作 | 面板进程 `AXIsProcessTrustedWithOptions(prompt)` / `CGRequest*Access()` | **daemon 以自身身份发起**：面板执行 `launchctl submit -l com.glasspane.guide.<kind>.<nonce> -- <daemon 自报 binaryPath> --request-permission <kind>`（直接 spawn 会落回结论 2 的继承陷阱），5s 后 `launchctl remove` 清理 |
++| 跳转 | 面板深链 | 不变（申请与跳转分离：daemon 只申请，面板只导航） |
++| daemon 未运行 | 仍显示面板自己的状态 | 三张必备卡 `unverifiable` + `daemon 未运行…本卡不代替其状态`，轮询不停表 |
++
++`PermissionKind.cliValue`（`accessibility` / `input-monitoring` / `screen-recording` /
++`developer-tools`）是 daemon CLI 与面板之间的取值真源；新增探针一律注入式（无 TCC
++环境可单测）。daemon 侧新增 `--permissions`（快照 JSON）、`--request-permission <kind>`
++（不跳转、不等待、即起即停）、`--check-accessibility`（AX 仅两态，如实）。
++
++### 11.3 产物身份与拖拽源
++
++- `engine/scripts/make-app.sh` 产出**两个** bundle 并整包重签：`GlassPane.app`
++  （`com.glasspane.settings`）与 `GlassPane Daemon.app`（`com.glasspane.daemon`，
++  `LSUIElement`，daemon 主可执行）；签名自查失败即非零退出（坏签名的 bundle 只会让用户白跑一趟）。
++- 安装器把两者安置到 `~/Applications`（可见、稳定、非隐藏目录——`.build` 里的产物
++  「+」选择器看不到），launchd 与 GUI 启动一律走 bundle 内可执行；`--no-app` 显式回退
++  裸二进制并在文案里如实说明"条目只显示文件名"。
++- 拖拽源由 `PermissionGuide.dragSource(for:)` 决定：daemon 自报 bundle 身份 → 提供
++  **daemon 真身 `.app` 的 fileURL**（可拖进系统设置列表，条目带图标）；否则退回纯文本
++  导航。设置面板自己的 `.app` 不得作为拖拽源——那会授权错主体。
++- 单实例护栏：`glasspaned` 启动时若 socket 已被活着的 daemon 服务则拒绝启动（exit 65，
++  `--force-socket` 显式抢占、`--socket-path` 起并行实例）。多实例并存时"系统设置里看到的
++  条目"与"实际服务实例"可能不是同一身份，正是本节要修的坑；安装器 `--replace-daemon`
++  负责收拢旧实例（SIGTERM 未生效者 1s 后补 SIGKILL），并等 launchd 按新 plist 重拉后再决定
++  是否手动启动，避免抢 socket 造成双身份。
++
++### 11.4 授权生效的重启语义与席位重探
++
++真机核对（同一 bundle 身份、两种上下文）：用户为「GlassPane Daemon」勾上辅助功能与输入
++监控后，**运行中的实例仍报 `notDetermined`**，而同一身份的**新进程**报 `granted`——TCC
++判定按进程缓存，面板因此不能把"没绿"直接解释成"没授权"。口径：
++
++| 观测 | 判定 | 面板呈现 |
++|---|---|---|
++| daemon 自报 granted | 已生效 | 绿 |
++| daemon 自报非 granted，重探（同身份新进程）granted | **待重启生效** | 保持未达成 + 注记「系统里已授权，重启 daemon 后生效」+「重启 daemon」按钮（`launchctl kickstart -k gui/<uid>/com.glasspane.daemon`，**只在用户点击时执行**——重启会中断正在进行的 act） |
++| 两者都非 granted | 系统里确实没授权 | 未请求/已拒绝 + 申请引导 |
++| 重探失败（脚本/任务不可用） | 不可知 | 保持旧读数，绝不假称待重启或已授权 |
++
++重探实现：面板把 daemon 自报的 `binaryPath` 写进一次性 zsh 脚本，经 `launchctl submit`
++执行（责任上下文是 daemon 自身，不继承面板 app），读回 `--permissions` 的 JSON 后清理
++临时文件与任务标签。三类权限的引导文案统一声明"开启后需重启 daemon 生效"，不再承诺
++"开启即变绿"。
++
++### 11.5 输入监控：申请 ≠ 条目出现
++
++真机核对：辅助功能申请后条目**直接出现**在列表里，输入监控则不会——用户只能手动把
++`.app` 拖进列表才看得到条目。原因是登记该 client 的动作是**创建 event tap**（与 P4 §36
++"tap 创建即权限如实探测"同源），`CGRequestListenEventAccess()` 只负责弹询问。故
++`PermissionProbeSet.request(.inputMonitoring)` 在未授权时除发起询问外，还用
++`ListenEventTapProbe` 尝试创建一个 `.listenOnly` 被动 tap（创建成功即销毁，不进 C33
++数据面、不改写事件流），把条目登记出来；已授权时跳过，不做无谓的会话级监听。
++
++### 11.6 验收项
++
++| 编号 | 验收项 | 通过标准 | 状态 |
++|---|---|---|---|
++| P1-S1 | 主体身份纯逻辑 | `PermissionSubject`：裸二进制 → `hasBundleIdentity=false`、`tccEntryName` 取文件名；bundle → 取 bundle 目录名；`wireValue` 省略 nil 字段；roundtrip 保真 | ✓ `PermissionSubjectTests`（2026-09-19） |
++| P1-S2 | 席位快照与线上往返 | `PermissionProbeSet.snapshot()` 四类齐；`request(kind)` 只触发申请钩子、不触发面板跳转钩子，已授权时不重复弹；`hello` 带 `identity`+`permissions`，未注入钩子时整段省略；旧 daemon 无字段 → `subject=nil`/`permissions=[:]` | ✓ 同上（`DaemonProbe.parseHelloResponse` 向后兼容用例） |
++| P1-S3 | 申请命令构造 | `daemonRequestCommand` 走 `/usr/bin/launchctl submit`，label 前缀 `com.glasspane.guide.<kind>.` 且随 nonce 唯一；`--request-permission` 取值与 `cliValue` 一致；清理命令为 `launchctl remove` | ✓ 同上 |
++| P1-S4 | 拖拽源选择 | bundle 身份 → `.bundleURL(daemon bundlePath)`；daemon 未上报/裸二进制 → `.plainText("GlassPane")` | ✓ 同上 |
++| P1-S5 | 打包与签名 | 两个 bundle `codesign --verify --strict` 通过，DR 为 `designated => identifier "<id>"`（不含 cdhash），`Info.plist` 已绑定，`CFBundleIdentifier` 与签名 identifier 一致 | ✓ 2026-09-19 实测（debug 与 release 产物各一轮） |
++| P1-S6 | 安装器接线 | `bundlePlan`/`daemonLaunchPath`/`settingsLaunchPath`/`installBundles`/`bundleLaunchArgs`/`pidsFromPs`/`terminatePids`/`waitForSocket` 纯函数用例全绿；`nextStepsText` 按形态给出真实条目名 | ✓ installer 37 用例（2026-09-19，原 21 + 新增 16） |
++| P1-S7 | 端到端 | daemon 以 bundle 身份服务 socket，`hello` 自报 `entryName="GlassPane Daemon"`、`hasBundleIdentity=true`，未授权席位如实 `notDetermined` | ✓ 2026-09-19（留档 `engine/smoke.md`） |
++| P1-S8 | 真机目视 | 系统设置「辅助功能/输入监控/屏幕录制」列表出现带图标的「GlassPane Daemon」，勾选后可点亮；授权跨 `swift build -c release` 重编译不丢 | ◐ 部分完成（2026-09-19 用户实测：辅助功能条目**自动出现且可勾选**；输入监控需手动拖入→由 S10 修掉；重编译回归待做） |
++| P1-S9 | 席位重探 | `PermissionReprobe.script/submitCommand/parse/kindsNeedingRestart` 纯函数用例：带空格路径加引号、缺 subject 不猜、重探失败不假称待重启；重启命令为 `kickstart -k` 且仅由用户点击触发 | ✓ `PermissionSubjectTests`（2026-09-19，engine 全量 326 用例 0 失败） |
++| P1-S10 | 输入监控条目登记 | `request(.inputMonitoring)` 在未授权时调用一次 tap 登记探针、已授权时跳过（注入式断言，不建真 tap） | ✓ 同上 |
++| P1-S11 | 开发者工具入口修正 | 深链指向 `Privacy_DeveloperTools`，文案不再声称"无系统总开关"、仍声明"状态未验证不伪造" | ✓ `PermissionGuideTests` 2026-09-19 真机核对修正 |

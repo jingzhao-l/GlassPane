@@ -1,0 +1,64 @@
+diff --git a/bridge/glasspane_bridge.py b/bridge/glasspane_bridge.py
+index 1c1197c1..c9273c45 100644
+--- a/bridge/glasspane_bridge.py
++++ b/bridge/glasspane_bridge.py
+@@ -313,9 +313,9 @@ def _collect_frames(thread, max_frames=MAX_FRAMES):
+         address = "0x%x" % frame.GetPC() if frame.GetPC() is not None else "?"
+         frames.append(frame_record(
+             index=i,
+-            module=module.GetFile() and os.path.basename(module.GetFile().GetFilespec()) or "?",
++            module=_module_name(module) if module and module.IsValid() else "?",
+             address=address,
+-            file=line_entry.GetFile().GetFilename() if line_entry and line_entry.GetFile().IsValid() else None,
++            file=_line_file(line_entry),
+             line=line_entry.GetLine() if line_entry and line_entry.IsValid() else None,
+             function=symbol.GetName() if symbol and symbol.IsValid() else None,
+             locals_=_collect_locals(frame) if i == 0 else None,
+@@ -323,15 +323,43 @@ def _collect_frames(thread, max_frames=MAX_FRAMES):
+     return frames
+ 
+ 
++def _module_name(module):
++    for attr in ("GetFileSpec", "GetFile"):
++        getter = getattr(module, attr, None)
++        if getter:
++            spec = getter()
++            if spec and spec.IsValid() and spec.GetFilename():
++                return spec.GetFilename()
++    return "?"
++
++
++def _line_file(line_entry):
++    if not line_entry or not line_entry.IsValid():
++        return None
++    spec = line_entry.GetFileSpec()
++    if spec and spec.IsValid():
++        return spec.GetFilename()
++    return None
++
++
+ def _collect_registers(thread):
+     registers = {}
+     if thread.GetNumFrames() == 0:
+         return registers
+     frame = thread.GetFrameAtIndex(0)
+-    for i in range(frame.GetNumRegisters()):
+-        value = frame.GetRegisterAtIndex(i)
+-        if value and value.IsValid():
+-            registers[value.GetName()] = truncate(value.GetValue())[0]
++    try:
++        root = frame.GetRegisters()
++    except Exception:
++        return registers
++    for group in root or []:
++        for reg in group or []:
++            try:
++                name = reg.GetName()
++                value = reg.GetValue()
++            except Exception:
++                continue
++            if name:
++                registers[name] = truncate(value or "")[0]
+     return registers
+ 
+ 

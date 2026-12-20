@@ -1,0 +1,3095 @@
+diff --git a/bridge/glasspane_bridge.py b/bridge/glasspane_bridge.py
+index 5971cbc3..9da0200e 100644
+--- a/bridge/glasspane_bridge.py
++++ b/bridge/glasspane_bridge.py
+@@ -28,6 +28,7 @@ import argparse
+ import json
+ import os
+ import shlex
++import signal
+ import socket
+ import subprocess
+ import sys
+@@ -43,6 +44,8 @@ HW_WATCHPOINT_SLOTS = 4
+ WATCH_QUEUE_LIMIT = 64
+ TRACE_SAMPLES = 5
+ TRACE_INTERVAL_S = 1.0
++#: R30回传 socket 的 connect/send 上限：对端不读取时宁可报错，不可挂住桥。
++SEND_SOCK_TIMEOUT_S = 10.0
+ 
+ 
+ # ---------------------------------------------------------------------------
+@@ -191,7 +194,10 @@ def build_lldb_argv(bridge_path, mode, pid=None, exe=None, exe_args=None,
+ 
+ def emit(payload, out_path=None, send_sock=None):
+     """R30 local回传: stdout sentinel always; optional one-line NDJSON frame
+-    into an existing unix socket (connection failure → stderr + nonzero)."""
++    into an existing unix socket (connection failure → stderr + nonzero).
++    Socket delivery is bounded by SEND_SOCK_TIMEOUT_S on both connect and send,
++    and the fd is closed on every path — a stalled peer gets an OSError, never
++    a hung bridge."""
+     text = render_json(payload)
+     sys.stdout.write("%s%s%s\n" % (SENTINEL_BEGIN, text, SENTINEL_END))
+     sys.stdout.flush()
+@@ -199,10 +205,20 @@ def emit(payload, out_path=None, send_sock=None):
+         with open(out_path, "w", encoding="utf-8") as handle:
+             handle.write(text + "\n")
+     if send_sock:
++        # 必须**有界**：对端（daemon）停止读取时，connect/sendall 会无限阻塞，
++        # 而"桥永不静默挂起"是本文件的立身之本。两种失败形态都落到 OSError 这
++        # 一棵树下——socket.timeout 与（backlog 满时非阻塞 connect 报的）
++        # BlockingIOError 均为其子类——所以 run_outer 两处 `except OSError`
++        # 真的接得住：结构化失败 + 退出码 2，而不是 traceback 或永久阻塞。
++        # 究竟抛哪一种未在本机实测（requires run），但两种的收口是同一个。
++        # try/finally 保证失败路径上 fd 不泄漏（此前 close() 异常时根本到不了）。
+         client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+-        client.connect(send_sock)  # caller catches; failure must surface
+-        client.sendall((text + "\n").encode("utf-8"))
+-        client.close()
++        try:
++            client.settimeout(SEND_SOCK_TIMEOUT_S)  # 同时约束 connect 与 sendall
++            client.connect(send_sock)  # caller catches; failure must surface
++            client.sendall((text + "\n").encode("utf-8"))
++        finally:
++            client.close()
+ 
+ 
+ def run_outer(args):
+@@ -218,9 +234,36 @@ def run_outer(args):
+         samples=args.samples,
+         extra_script=args.setup,
+     )
++    # `start_new_session=True` + 到期 `killpg`：debugserver 是 lldb 的**子进程**
++    # 且继承了同一对管道。`subprocess.run(timeout=)` 超时只 kill 直接子进程，
++    # 随后仍会无时限地 `communicate()` 等管道 EOF——而管道被活着的 debugserver
++    # 握着，于是"永不静默挂起"的注释不成立，且被 attach 的目标进程会常驻
++    # SIGSTOP（用户的被测应用被冻死在这里）。自成进程组才能整组收掉。
++    timed_out = False
++    try:
++        proc = subprocess.Popen(
++            argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
++            text=True, start_new_session=True,
++        )
++    except OSError as error:
++        sys.stderr.write("cannot spawn lldb: %s\n" % error)
++        return 2
+     try:
+-        completed = subprocess.run(argv, capture_output=True, text=True, timeout=args.timeout)
++        out, err = proc.communicate(timeout=args.timeout)
++        completed = _Completed(proc.returncode, out, err)
+     except subprocess.TimeoutExpired:
++        timed_out = True
++        try:
++            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
++        except (ProcessLookupError, PermissionError):
++            pass
++        try:
++            out, err = proc.communicate(timeout=5)
++        except subprocess.TimeoutExpired:
++            proc.kill()
++            out, err = "", ""
++        completed = _Completed(proc.returncode, out, err)
++    if timed_out:
+         # F5: lldb --batch can hang pre-timeout on machines where debug attach
+         # is gated or cold-started. Structured refusal, never a silent hang.
+         payload = assemble_result(
+@@ -232,7 +275,9 @@ def run_outer(args):
+                 "lldb did not produce a capture within %ss. On this machine "
+                 "debugger attach/launch is permission-gated (P6 §0 F1/F2/F5): "
+                 "grant System Settings > Privacy & Security > Developer Tools to the "
+-                "calling process, or run inside an already-authorized Terminal session." % args.timeout,
++                "calling process, or run inside an already-authorized Terminal session. "
++                "Note: the whole lldb process group was killed on timeout, so a target "
++                "that had been stopped here is no longer held by this bridge." % args.timeout,
+             ],
+         )
+         try:
+@@ -261,7 +306,141 @@ def run_outer(args):
+     except OSError as error:
+         sys.stderr.write("send-sock delivery failed: %s\n" % error)
+         return 2
+-    return 0 if payload.get("status") != "failed" else 1
++    return 0 if capture_succeeded(payload) else 1
++
++
++class _Completed:
++    """Popen 结果的最小封装，保持与 subprocess.CompletedProcess 同样的读法。"""
++
++    __slots__ = ("returncode", "stdout", "stderr")
++
++    def __init__(self, returncode, stdout, stderr):
++        self.returncode = returncode
++        self.stdout = stdout
++        self.stderr = stderr
++
++
++#: 只有"确实停住并采到线程"才算一次成功的现场采集。
++#: 此前退出码写成 `0 if status != "failed" else 1`，于是 `no-process`、
++#: `eStateRunning`（预算内没停住）、`exited-before-stop` 这些**零线程**结局
++#: 全部以 0 退出——开发者工具 TCC 被拒时 lldb 仍会跑完 gp-capture 并回
++#: `no-process`，下游于是收到"成功但什么都没有"。
++#:
++#: A-11 的第一版把白名单直接比在 `str(process.GetState())` 上，这一步是押注：
++#: 本机绑定里 `SBProcess.GetState()` 的签名是 `-> lldb::StateType`（C 扩展
++#: `_lldb...so` 里的枚举，`lldb/__init__.py` 中并无 SBEnum 类兜住 __str__），
++#: 它的 str() 到底是 "eStateStopped"、"5"、还是 "StateType.eStateStopped"，
++#: 我们**没有实测**（requires run）。押错的后果不是报错，而是**每次真机采集都
++#: 以 1 退出**——看着像守卫生效，其实判据已经失效（false red）。
++#: 因此：契约是**状态名**，判定不再经过枚举的字符串渲染。
++_OK_STATE_NAMES = ("eStateStopped", "eStateAttached")
++
++#: LLDB `ProcessState` 的状态名全集（判定与归一只认这些名字——闭集）。
++#: `eStateAttached` 必须在列：白名单认它，而 producer 是把 lldb 返回的 int 反查
++#: 成名字传给父进程的。漏一个名字不是少一条记录，而是**真机上每一次以 attached
++#: 停住的采集都判成失败**（int 反查不到 → status 无名 → 判定表落空）。
++PROCESS_STATE_NAMES = (
++    "eStateInvalid", "eStateUnloaded", "eStateConnected", "eStateAttaching",
++    "eStateLaunching", "eStateStopped", "eStateRunning", "eStateCrashed",
++    "eStateExited", "eStateSuspended", "eStateDetached", "eStateAttached",
++)
++
++#: name -> int 的**权威来源是运行时可导入的 `lldb` 模块常量**（真机走这条：
++#: 取值由 LLDB 自己定义，见 `state_int_by_name()`，且权威分支**不与本表混用**）。
++#: 下面这张表只是纯逻辑 CI（没有 lldb 可导入）用的镜像：数值 = 上面声明次序的
++#: 序号，**未与本机 lldb 核对过**，也不参与真机判定——producer 在 lldb 内部用
++#: lldb 自己的值得到名字，传给父进程的 status 已经是裸状态名，父进程只做
++#: 名对名比较，因此这张表的数值再怎么错也不会把一次真采集判成失败。
++_FALLBACK_STATE_INT = {name: index for index, name in enumerate(PROCESS_STATE_NAMES)}
++
++_STATE_INT_BY_NAME = None
++
++
++def state_int_by_name():
++    """状态名 -> 整数。lldb 可导入时**只**信 lldb 常量（权威分支），一条也不用
++    镜像补齐：混表会让镜像序号盖过真值，int→名字 反查就此认错状态——那正是本
++    次要消除的那类假象。只有 lldb 完全取不到值（纯逻辑 CI）才退回镜像表。
++    """
++    global _STATE_INT_BY_NAME
++    if _STATE_INT_BY_NAME is not None:
++        return _STATE_INT_BY_NAME
++    resolved = {}
++    try:
++        import lldb
++    except ImportError:
++        lldb = None
++    if lldb is not None:
++        for name in PROCESS_STATE_NAMES:
++            value = getattr(lldb, name, None)
++            if value is None:
++                continue  # 这个 LLDB 版本没有该状态：如实缺席，不猜
++            try:
++                resolved[name] = int(value)
++            except (TypeError, ValueError):
++                continue  # 常量取不到 int：同样缺席，绝不让 producer 因此炸掉
++    if not resolved:
++        # 到这里就是没有 lldb 的纯逻辑环境：镜像表兜底，只为让 name↔int 自洽
++        # 可测，**不代表**本机 lldb 的取值（真机走上面那条权威分支）。
++        resolved = dict(_FALLBACK_STATE_INT)
++    _STATE_INT_BY_NAME = resolved
++    return resolved
++
++
++def _name_for_int(value, table):
++    for name, mapped in table.items():
++        if mapped == value:
++            return name
++    return None
++
++
++def normalize_state(state, table=None):
++    """把进程状态归一成 (int | None, 裸状态名 | None)。
++
++    接受四种传入形态，判定结果与枚举怎么 str() 无关：
++      int 5 / 数字串 "5" / 裸名 "eStateStopped" / 带前缀名 "lldb.eStateStopped"
++      （前缀按最后一段剥，所以 "StateType.eStateStopped" 同样吃得下）。
++    解析不出状态名的一律回 None 名字（`no-process`、`failed` 这些合成结局串
++    就落在这里）——**未知即拒绝**，不替 lldb 编一个名字。
++    `table` 可注入：单测用它证明结论不依赖具体数值。
++    """
++    if table is None:
++        table = state_int_by_name()
++    if state is None or isinstance(state, bool):
++        return None, None
++    if isinstance(state, int):
++        return state, _name_for_int(state, table)
++    text = str(state).strip()
++    digits = text[1:] if text[:1] in ("+", "-") else text
++    if digits.isdigit():
++        value = int(text)
++        return value, _name_for_int(value, table)
++    bare = text.rsplit(".", 1)[-1]
++    if bare in table:
++        return table[bare], bare
++    # 词表是**闭集**：只认 PROCESS_STATE_NAMES 里的名字。放一个"看着像状态名"的
++    # 字符串过去，等于让判定表之外的人也能给状态命名（`eStateStoppedNot` 这种
++    # 拼错的名字会一路飘到判定里，而拼错的人收不到任何提示）。
++    return None, None
++
++
++def state_matches(state, expected_name, table=None):
++    """这个状态与那个状态名是不是同一件事？int 与名字在此互解。"""
++    _actual_int, actual_name = normalize_state(state, table)
++    _expected_int, expected = normalize_state(expected_name, table)
++    if actual_name is None or expected is None:
++        return False
++    return actual_name == expected
++
++
++def capture_succeeded(payload):
++    """本次采集是否可当作成功交付（纯函数，单测直接钉住判定表）。
++    状态：int / 裸名 / 带前缀名都认；线程表为空一律不算成功。"""
++    if not isinstance(payload, dict):
++        return False
++    status = payload.get("status")
++    if not any(state_matches(status, name) for name in _OK_STATE_NAMES):
++        return False
++    return bool(payload.get("threads"))
+ 
+ 
+ # ---------------------------------------------------------------------------
+@@ -403,10 +582,22 @@ def _payload_from_process(process, mode, errors=None, samples=None):
+             signal_description = "signal %d" % top.GetStopReasonDataAtIndex(0)
+     except Exception:
+         pass
++    # 进程状态**在此处归一一次**：int 直接取自 SB 枚举，名字由 lldb 模块常量
++    # 反查（`state_int_by_name()` 在 lldb 内部走权威分支）。这条路径与 str()
++    # 无关，所以退出码判据不再押在"枚举怎么渲染"上——本文件里 `_describe_stop`
++    # 的 `stop == 7` 与 `run_capture_cli` 的 `state == lldb.eStateStopped` 本来
++    # 就是数值比较，这里补齐第三处（原先唯一用 str() 的就是这一行）。
++    raw_state = process.GetState()
++    try:
++        state_input = int(raw_state)
++    except (TypeError, ValueError):
++        state_input = raw_state  # 取不到 int：交给 normalize_state 尽力解析
++    _state_int, state_name = normalize_state(state_input)
++    status = state_name or ("state(%s)" % raw_state)
+     result = assemble_result(
+         mode=mode,
+         target={"pid": process.GetProcessID()},
+-        status=str(process.GetState()),
++        status=status,
+         threads=threads,
+         registers=_collect_registers(top) if top and top.IsValid() else {},
+         stop_reason=stop_reason,
+diff --git a/bridge/test_bridge.py b/bridge/test_bridge.py
+index db39ef70..aeec768d 100644
+--- a/bridge/test_bridge.py
++++ b/bridge/test_bridge.py
+@@ -1,9 +1,16 @@
+ #!/usr/bin/env python3
+ """bridge/test_bridge.py — P6 §6.6: pure-logic unit tests for the LLDB
+ bridge (queue policy, JSON assembly, truncation, sentinel extraction, argv
+-composition, socket回传). No debug permission needed — run with:
++composition, socket回传, 退出码判据). No debug permission needed.
+ 
++三种跑法都跑**全部**用例（P6 §6.6 口径是 python3 直跑，P1 §CI 用 pytest）：
++
++    python3 bridge/test_bridge.py
+     python3 -m unittest discover -s bridge -p 'test_*.py'
++    python3 -m pytest -q
++
++`if __name__ == "__main__"` 守卫必须留在**文件物理末尾**：任何定义在它之后的
++用例，直跑与 unittest discover 两种口径都不会执行（曾有两例栽在这里）。
+ """
+ 
+ import json
+@@ -171,5 +178,108 @@ class SocketDelivery(unittest.TestCase):
+                 self.assertEqual(json.loads(handle.read()), {"mode": "trace"})
+ 
+ 
++# ---------------------------------------------------------------------------
++# 退出码判定：零线程的"成功"不是成功（外层 run 用 capture_succeeded 决定退出码）
++# A-11 的残余风险是"白名单押在枚举的字符串渲染上"，所以这里钉的是**归一器**
++# 的等价关系，而不是某张字面量表：结论若依赖具体 int 数值，注入表会立刻变红。
++# 注：这些用例必须是 TestCase 方法——`python3 bridge/test_bridge.py` 与
++# `python3 -m unittest discover` 都只收集 TestCase，模块级 test_* 函数只有
++# pytest 会跑（第一版的两条就因此从未在文档口径下执行过）。
++# ---------------------------------------------------------------------------
++
++class CaptureExitCodeGuard(unittest.TestCase):
++    """capture_succeeded 判定表 + 进程状态归一器（纯逻辑，本机无 lldb）。"""
++
++    # 一张刻意与 LLDB 取值毫无关系的表（序号自 900 起）。用它跑通的等价关系，
++    # 才证明判据真的与数值无关——只在镜像表上跑通证明不了这一点。
++    EXOTIC = {name: 900 + index for index, name in enumerate(gb.PROCESS_STATE_NAMES)}
++
++    def tables(self):
++        return {"fallback": None, "exotic": self.EXOTIC}
++
++    def test_whitelist_names_are_real_declared_states(self):
++        # 白名单里打错一个字母 = 永不匹配 = 每次真机采集假红，先钉住拼写面。
++        for name in gb._OK_STATE_NAMES:
++            self.assertIn(name, gb.PROCESS_STATE_NAMES)
++
++    def test_state_int_by_name_is_injective_and_complete(self):
++        table = gb.state_int_by_name()
++        self.assertEqual(sorted(table), sorted(gb.PROCESS_STATE_NAMES))
++        self.assertEqual(len(set(table.values())), len(table))  # 两名一值=判据撞车
++
++    def test_normalize_state_accepts_int_bare_and_qualified_forms(self):
++        for label, table in self.tables().items():
++            resolved_table = table or gb.state_int_by_name()
++            for name, value in resolved_table.items():
++                for rendering in (value, str(value), name, "lldb." + name,
++                                  "StateType." + name):
++                    _int, resolved = gb.normalize_state(rendering, table)
++                    self.assertEqual(resolved, name, (label, rendering, name))
++
++    def test_state_matches_equivalence_over_the_whole_table(self):
++        # 用户口径：state_matches(<eStateStopped 的 int>, "eStateStopped") 这类
++        # 等价关系要在**整张表**上成立，且换一张数值完全不同的表照样成立。
++        for label, table in self.tables().items():
++            for name, value in (table or gb.state_int_by_name()).items():
++                self.assertTrue(
++                    gb.state_matches(value, name, table), (label, value, name))
++                self.assertTrue(
++                    gb.state_matches(name, value, table), (label, name, value))
++                self.assertTrue(
++                    gb.state_matches("lldb." + name, name, table), (label, name))
++                for other in gb.PROCESS_STATE_NAMES:
++                    if other != name:
++                        self.assertFalse(
++                            gb.state_matches(value, other, table),
++                            (label, name, other))  # 相邻状态不得互相串味
++
++    def test_unresolvable_status_normalizes_to_nothing(self):
++        for junk in ("no-process", "exited-before-stop", "failed", "",
++                     "eStateStoppedNot", None, True, False, [], {}):
++            self.assertEqual(gb.normalize_state(junk), (None, None), junk)
++        self.assertFalse(gb.state_matches("eStateStoppedNot", "eStateStopped"))
++
++    def test_capture_succeeded_requires_stopped_state_and_threads(self):
++        stopped = gb.state_int_by_name()["eStateStopped"]
++        self.assertTrue(gb.capture_succeeded(
++            {"status": "eStateStopped", "threads": [{"id": 1}]}))
++        # 同一状态的三种写法必须给同一个判决（A-11 押的就是这里）。
++        for rendering in (stopped, str(stopped), "lldb.eStateStopped"):
++            self.assertTrue(gb.capture_succeeded(
++                {"status": rendering, "threads": [{"id": 1}]}), rendering)
++        # 这些形态此前全部以 0 退出，下游读到的是"成功但零线程"。
++        for payload in (
++            {"status": "no-process", "threads": []},
++            {"status": "eStateRunning", "threads": []},
++            {"status": "exited-before-stop", "threads": []},
++            {"status": "failed", "threads": [{"id": 1}]},
++            {"status": "eStateStopped", "threads": []},
++            {"status": "lldb.eStateRunning", "threads": [{"id": 1}]},
++            {},
++            None,
++        ):
++            self.assertFalse(gb.capture_succeeded(payload), payload)
++
++    def test_empty_threads_stopped_state_is_a_failure(self):
++        # 状态对了但什么都没采到 —— 这正是 A-11 要拦的那一类假成功。
++        stopped = gb.state_int_by_name()["eStateStopped"]
++        for payload in (
++            {"status": "eStateStopped", "threads": []},
++            {"status": "eStateAttached", "threads": []},
++            {"status": stopped, "threads": []},
++            {"status": "lldb.eStateStopped", "threads": []},
++            {"status": "eStateStopped"},                      # threads 缺席
++            {"status": "eStateStopped", "threads": None},
++        ):
++            self.assertFalse(gb.capture_succeeded(payload), payload)
++
++    def test_capture_succeeded_accepts_attached_with_threads(self):
++        attached = gb.state_int_by_name()["eStateAttached"]
++        self.assertTrue(gb.capture_succeeded(
++            {"status": "eStateAttached", "threads": [{"id": 9}]}))
++        self.assertTrue(gb.capture_succeeded(
++            {"status": attached, "threads": [{"id": 9}]}))
++
++
+ if __name__ == "__main__":
+     unittest.main()
+diff --git a/engine/.p6_smoke.py b/engine/.p6_smoke.py
+index 13b32772..54c55c1a 100755
+--- a/engine/.p6_smoke.py
++++ b/engine/.p6_smoke.py
+@@ -17,6 +17,7 @@ Exit codes: 0 = PASS (or SKIP when preconditions absent), 1 = FAIL.
+ 
+ import json
+ import os
++import signal
+ import subprocess
+ import sys
+ import tempfile
+@@ -143,6 +144,49 @@ def run_canary(client, identifier, accepted, label, pre_wait=0.0, post_wait=0.0,
+     sys.exit(1)
+ 
+ 
++def sweep_orphan_fixtures(demo_bin):
++    """收掉上一次被强杀时留下的孤儿夹具窗口。
++
++    `finally` 里的 terminate 只在脚本**活着走到收尾**时才有效。脚本被 SIGKILL
++    （或终端被直接关掉）时，`start_new_session` 拉起的 probe-demo 不随父进程死，
++    于是那个灰色夹具窗口一直留在用户桌面上——用户看到的"运行时冒出来又关不掉的
++    灰面板"就是这么来的。开跑前先扫一遍，顺手把上一轮的残留收掉。
++    """
++    # 按**可执行文件名**匹配，不按传入的完整路径：`pgrep -f` 比的是进程自己的
++    # 命令行，冒烟用绝对路径起它、但人（或上一轮的别的调用方式）可能用相对路径
++    # 起——只匹配绝对路径就会漏掉真正该收的那个孤儿。
++    needle = os.path.basename(demo_bin)
++    try:
++        listing = subprocess.run(["pgrep", "-f", needle],
++                                 capture_output=True, text=True, timeout=5).stdout
++    except Exception:
++        return []
++    killed = []
++    for raw in listing.split():
++        try:
++            pid = int(raw)
++        except ValueError:
++            continue
++        if pid == os.getpid():
++            continue
++        # 只收**真孤儿**：父进程已变成 launchd（ppid 1）。正在跑的冒烟里，demo 的
++        # 父进程是那个 python 脚本本身——不加这一条，两次并发冒烟会把对方正在用的
++        # 夹具窗口杀掉，把一条好端端的闸门变成随机 flaky。
++        ppid = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)],
++                              capture_output=True, text=True, timeout=5).stdout.strip()
++        if ppid != "1":
++            continue
++        try:
++            os.kill(pid, signal.SIGTERM)
++            killed.append(pid)
++        except ProcessLookupError:
++            pass
++    if killed:
++        print(f"NOTE 收掉上一轮遗留的 probe-demo 孤儿进程：{killed}")
++        time.sleep(1.0)
++    return killed
++
++
+ def main():
+     daemon_bin = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_DAEMON
+     demo_bin = sys.argv[2] if len(sys.argv) > 2 else (
+@@ -155,6 +199,8 @@ def main():
+         print(f"SKIP probe-demo 二进制缺失：{demo_bin}（cd engine/probe && swift build）")
+         sys.exit(0)
+ 
++    sweep_orphan_fixtures(demo_bin)
++
+     workdir = tempfile.mkdtemp(prefix="glasspane-p6-smoke-")
+     engine_sock = os.path.join(workdir, "engine.sock")
+     probe_sock = os.path.join(workdir, "probe.sock")
+diff --git a/engine/Sources/GlassPaneEngine/ApprovalGate.swift b/engine/Sources/GlassPaneEngine/ApprovalGate.swift
+index f09243e5..315dcbfa 100644
+--- a/engine/Sources/GlassPaneEngine/ApprovalGate.swift
++++ b/engine/Sources/GlassPaneEngine/ApprovalGate.swift
+@@ -70,6 +70,10 @@ public final class ApprovalGate {
+ 
+     /// Default daemon ledger path (`~/.glasspane/approvals.json`).
+     public static let defaultPath = NSHomeDirectory() + "/.glasspane/approvals.json"
++    /// 当前协议没有人类审批交互（方法表冻结，P5 §3.8 诚实声明 1），因此台账里
++    /// 的记录一律由 daemon 自登记。这个值是**唯一真源**：面板要把它如实呈现为
++    /// "后台服务自批"，就不能各处再抄一遍字面量。
++    public static let autoApprover = "daemon:auto"
+     /// Upper bound for `ApprovalRecord.reason` (P5 §3.2).
+     public static let reasonMaxLength = 512
+ 
+diff --git a/engine/Sources/GlassPaneEngine/Classifier.swift b/engine/Sources/GlassPaneEngine/Classifier.swift
+index 8e3f0da4..d5292e90 100644
+--- a/engine/Sources/GlassPaneEngine/Classifier.swift
++++ b/engine/Sources/GlassPaneEngine/Classifier.swift
+@@ -15,7 +15,11 @@ public enum Classifier {
+             : "act.\(pack.signals.act.action.rawValue) -> ax-confirm -> tree-digest -> pixel-diff"
+ 
+         // Ordered rules; the first match wins.
+-        if pack.signals.crash?.processAliveAfter == false {
++        // T1 只在"操作前活着、操作后没了"时成立。此前只看 after==false，
++        // 于是 attach 到一个已死进程（before 也是 false）会被说成"崩在本次
++        // 操作里"——把"没启动"报成"被我们弄坏了"。
++        if pack.signals.crash?.processAliveBefore == true
++            && pack.signals.crash?.processAliveAfter == false {
+             return outcome(.t1, path: path, evidence: evidenceSummary,
+                 anomaly: "target process exited during the operation",
+                 next: "relaunch the app and re-attach, then replay the recipe; inspect ~/Library/Logs/DiagnosticReports for a crash report")
+@@ -76,13 +80,13 @@ public enum Classifier {
+             // claimed (silence ≠ no-change for state-incapable probes).
+             if handlerProbe.hitCount > 0 && stateChanged == false && !axChanged && !pixelChanged {
+                 return outcome(.t4, path: path, evidence: evidenceSummary,
+-                    anomaly: "logic bug: \(handlerProbe.hitCount) handler hit(s) (\(handlerProbeSummary(handlerProbe))) but state, AX tree and pixels all silent",
++                    anomaly: "logic bug: \(handlerProbe.hitCount) handler hit(s) (\(handlerProbeSummary(handlerProbe))) but state and AX tree silent, \(pixelClause(pack))",
+                     next: "inspect the handler body between hit locations \(handlerProbeSummary(handlerProbe)) — the bound effect is missing or writes a stale key")
+             }
+             // T5: state moved but neither view channel followed (dependency loss).
+             if handlerProbe.hitCount > 0 && stateChanged == true && !axChanged && !pixelChanged {
+                 return outcome(.t5, path: path, evidence: evidenceSummary,
+-                    anomaly: "SwiftUI dependency loss: handler hit and state changed (\(stateDiffSummary(pack))) but AX tree and pixels stayed silent",
++                    anomaly: "SwiftUI dependency loss: handler hit and state changed (\(stateDiffSummary(pack))) but AX tree stayed silent, \(pixelClause(pack))",
+                     next: "check the view's observation of the changed key (Z1b-style direct @State writes and missing @Observable registration are the usual roots); re-bind or route through the observed model")
+             }
+             // T7: view channels moved while the observed state stayed put.
+@@ -134,12 +138,19 @@ public enum Classifier {
+             ? " and the assertion failed"
+             : ""
+         return outcome(.t3, path: path, evidence: evidenceSummary,
+-            anomaly: "operation confirmed but neither the AX tree nor pixels changed\(failure); binding lost",
++            anomaly: "operation confirmed but the AX tree did not change and \(pixelClause(pack))\(failure); binding lost",
+             next: "verify the selector matches an enabled control; observe the tree; check the action binding and isEnabled state")
+     }
+ 
+     // MARK: - Internals
+ 
++    /// 像素通道的如实措辞：没有捕获值时不能写成"像素没变"。
++    /// 归类判定保持保守不变（nil 走 false 分支），改的只是**说出来的那句话**
++    /// ——P0 §8 授权 T3/T4/T5 的是归类结论，不是宣称一个未测量的负例。
++    static func pixelClause(_ pack: EvidencePack) -> String {
++        pack.signals.pixelDiff == nil ? "pixels not measured" : "pixels unchanged"
++    }
++
+     private static func handlerProbeSummary(_ handlerProbe: HandlerProbeSignal) -> String {
+         let refs = handlerProbe.handlers.prefix(4).map { "\($0.file):\($0.line)" }.joined(separator: ", ")
+         return refs.isEmpty ? "no localized hits" : refs
+diff --git a/engine/Sources/GlassPaneEngine/DaemonProbe.swift b/engine/Sources/GlassPaneEngine/DaemonProbe.swift
+index 24606aa5..b4c65b59 100644
+--- a/engine/Sources/GlassPaneEngine/DaemonProbe.swift
++++ b/engine/Sources/GlassPaneEngine/DaemonProbe.swift
+@@ -41,6 +41,18 @@ public final class DaemonProbe: @unchecked Sendable {
+     /// 3 秒超时（P1 spec v1.2 §6.3 / §9.2）。
+     public static let helloTimeoutSeconds: TimeInterval = 3
+ 
++    /// daemon socket 的默认路径——**唯一真源**。daemon 的 CLI 默认值、设置面板
++    /// 的探测路径与安装器写入的 plist 都必须引用它；此前这三处各写了一遍字面量
++    /// （main.swift / SettingsModel.swift / 帮助文本），任何一处改动都会让面板
++    /// 探到一个不存在的 socket 并恒显"未运行"。
++    public static let defaultSocketPath = NSHomeDirectory() + "/.glasspane/engine.sock"
++
++    /// 探针监听的默认路径——**唯一真源**（同上）。探针 SDK 一侧
++    /// （`engine/probe/Sources/GlassPaneProbe`）是另一个 SPM 包、无法引用这里的
++    /// 常量，所以它自己那份默认值必须由跨包断言钉住一致，而不是靠人记
++    /// （见 `ProjectRegistryIsolationTests.testProbeSocketDefaultsAgreeAcrossPackages`）。
++    public static let defaultProbeSocketPath = NSHomeDirectory() + "/.glasspane/probe.sock"
++
+     private let transport: Transport
+     private let fileExists: FileExists
+ 
+diff --git a/engine/Sources/GlassPaneEngine/EngineCore.swift b/engine/Sources/GlassPaneEngine/EngineCore.swift
+index eba0adc1..33722025 100644
+--- a/engine/Sources/GlassPaneEngine/EngineCore.swift
++++ b/engine/Sources/GlassPaneEngine/EngineCore.swift
+@@ -32,8 +32,13 @@ public final class EngineCore {
+     private var history: [EvidencePack] = []
+     /// Recent app-state snapshots (P1 spec v1.1 §1.5); FIFO-evicted.
+     private var snapshots: [AppStateSnapshot] = []
+-    /// Project registry (P1 spec v1.4 §1).
+-    public let projectRegistry: ProjectRegistry
++    /// Project registry (P1 spec v1.4 §1)。缺省 **nil＝没有注册表**，而不是
++    /// "悄悄用真实的 `~/.glasspane/projects.json`"：此前缺省是 `ProjectRegistry()`
++    /// （活路径），于是每一个不带注册表构造 EngineCore 的单测都绑在开发者的活
++    /// 注册表上，一旦有用例触到写入就把它覆掉——审计 A-1 的覆盖事故正是这条路
++    /// （实测不可恢复）。生产侧的活路径只能由 `glasspaned` 显式注入
++    /// （`ProjectRegistry.live()`），问到注册表而没有注册表时一律报错。
++    public let projectRegistry: ProjectRegistry?
+     /// File-persisted evidence archive (P1 spec v1.5 §9). Empty disk side
+     /// when `nil` is injected — used to disable persistence in tests that
+     /// assert pure in-memory behavior.
+@@ -90,7 +95,7 @@ public final class EngineCore {
+         self.channel = channel
+         self.clock = clock
+         self.settle = settle ?? { Thread.sleep(forTimeInterval: EngineCore.actSettleInterval) }
+-        self.projectRegistry = projectRegistry ?? ProjectRegistry()
++        self.projectRegistry = projectRegistry
+         self.evidenceStore = evidenceStore
+         self.attributionGuard = attributionGuard
+         self.degradationTracker = degradationTracker
+@@ -140,7 +145,7 @@ public final class EngineCore {
+             // Validate projectId against registry if provided (spec v1.4 §1.3):
+             // the registry entry's bundleId or pid must match the attached app.
+             if let projectId {
+-                guard let entry = projectRegistry.get(projectId) else {
++                guard let entry = try registryOrThrow("validate projectId").get(projectId) else {
+                     throw GPError(code: .notFound, message: "unknown projectId \(projectId)")
+                 }
+                 if let expectedBundleId = entry.bundleId {
+@@ -160,12 +165,17 @@ public final class EngineCore {
+                     }
+                 }
+                 activeProjectId = projectId
+-                // Point the archive at the active project's storage dir; a
+-                // project without evidenceStoragePath falls back to the
+-                // store default (spec v1.5 §9.3).
+-                if let evidenceStore,
+-                   let dir = entry.evidenceStoragePath {
+-                    evidenceStore.setDirectory(dir)
++                // 档案目录必须**每次 attach 都复位**：项目没配 evidenceStoragePath
++                // 时回到默认目录。此前只在非 nil 时 setDirectory，于是
++                // "先 attach 有路径的 A，再 attach 无路径的 B"会把 B 的证据继续
++                // 写进 A 的档案——跨项目串写，审计归属当场失真（v1.5 §9.3 要求
++                // 按活跃项目解析，注释也这么承诺，代码没做）。
++                if let evidenceStore {
++                    if let path = entry.evidenceStoragePath {
++                        evidenceStore.setDirectory(path)
++                    } else {
++                        evidenceStore.useDefaultDirectory()
++                    }
+                 }
+             }
+             // Re-attach to the same app is idempotent; a different app
+@@ -629,9 +639,25 @@ public final class EngineCore {
+ 
+     // MARK: - P1 project registry (spec v1.4 §1)
+ 
++    /// 没有注册表时的统一口径：**报错**，不是回一份空表。
++    /// 空列表在 agent 与面板眼里等于"用户没有注册任何项目"，那是一个引擎并没有
++    /// 测量过的结论（P0 §8 禁止的就是这个）。生产 daemon 一定注入注册表
++    /// （`glasspaned` 里的 `ProjectRegistry.live()`），所以这条只在"核心被脱离了
++    /// 它的存储面来使用"时触发。
++    private func registryOrThrow(_ doing: String) throws -> ProjectRegistry {
++        guard let projectRegistry else {
++            throw GPError(
++                code: .internalError,
++                message: "no project registry is configured for this engine; cannot \(doing)"
++            )
++        }
++        return projectRegistry
++    }
++
+     /// List all registered projects.
+-    public func projectList() -> [String: Any] {
+-        let entries: [[String: Any]] = projectRegistry.all.map { entry in
++    public func projectList() throws -> [String: Any] {
++        let registry = try registryOrThrow("list projects")
++        let entries: [[String: Any]] = registry.all.map { entry in
+             var dict: [String: Any] = [
+                 "projectId": entry.projectId,
+                 "displayName": entry.displayName,
+@@ -657,10 +683,11 @@ public final class EngineCore {
+         calibrationAssetsPath: String?,
+         evidenceStoragePath: String?
+     ) throws -> [String: Any] {
++        let registry = try registryOrThrow("register a project")
+         let entry: ProjectEntry
+         if let projectId {
+             // Update existing.
+-            entry = try projectRegistry.update(
++            entry = try registry.update(
+                 projectId: projectId,
+                 displayName: displayName,
+                 bundleId: bundleId,
+@@ -671,7 +698,7 @@ public final class EngineCore {
+             )
+         } else {
+             // Create new.
+-            entry = try projectRegistry.create(
++            entry = try registry.create(
+                 displayName: displayName,
+                 bundleId: bundleId,
+                 pid: pid,
+@@ -696,7 +723,7 @@ public final class EngineCore {
+ 
+     /// Get a project by ID.
+     public func projectGet(projectId: String) throws -> [String: Any] {
+-        guard let entry = projectRegistry.get(projectId) else {
++        guard let entry = try registryOrThrow("get a project").get(projectId) else {
+             throw GPError(code: .notFound, message: "unknown projectId \(projectId)")
+         }
+         var dict: [String: Any] = [
+@@ -721,12 +748,12 @@ public final class EngineCore {
+     public func pruneEvidence(projectId: String?, olderThanDays: Int) throws -> Int {
+         let dir: String
+         if let projectId {
+-            guard let entry = projectRegistry.get(projectId) else {
++            guard let entry = try registryOrThrow("resolve a project's evidence dir").get(projectId) else {
+                 throw GPError(code: .notFound, message: "unknown projectId \(projectId)")
+             }
+-            dir = entry.evidenceStoragePath ?? EvidenceStore.defaultDirectory
++            dir = try archiveDirectory(for: entry.evidenceStoragePath, subject: "project \(projectId)")
+         } else {
+-            dir = evidenceStore?.directory ?? EvidenceStore.defaultDirectory
++            dir = try archiveDirectory(for: nil, subject: "the active archive")
+         }
+         // A temporary store over the resolved directory — never mutates the
+         // active store's own directory/retention state (P5 §9.3). The engine's
+@@ -735,6 +762,24 @@ public final class EngineCore {
+         return EvidenceStore(directory: dir, now: clock).prune(olderThanDays: olderThanDays)
+     }
+ 
++    /// 解析"该动哪个档案目录"。
++    ///
++    /// 绝不回落到 `EvidenceStore.defaultDirectory`：那是一条"核心没有档案，
++    /// 却去删 `~/.glasspane/evidence/`"的路径——从任何一个个测都能触到用户的
++    /// 真实证据档案，而删除是不可逆的（与 A-1 同形状，只是后果更重）。
++    /// 没配 `evidenceStoragePath` 的项目，证据本就写在活跃档案的目录里
++    /// （attach 时的 `setDirectory(path ?? 活跃目录)`，同口径）。
++    private func archiveDirectory(for configured: String?, subject: String) throws -> String {
++        if let configured, !configured.isEmpty { return configured }
++        guard let evidenceStore else {
++            throw GPError(
++                code: .internalError,
++                message: "no evidence archive is configured for this engine; refusing to prune \(subject)"
++            )
++        }
++        return evidenceStore.directory
++    }
++
+     // MARK: - P1 snapshot/restore (spec v1.1 §1)
+ 
+     /// Captures a digest-only baseline of the attached app's AX tree and
+@@ -836,7 +881,6 @@ public final class EngineCore {
+                     message: "tier-1 restore plan invalid for snapshot '\(snapshotId)': \(validation.issues.joined(separator: "; "))"
+                 )
+             }
+-            registerRestoreApproval(snapshotId: snapshotId, mode: "rollback_full", hasSteps: false)
+ 
+             // P6 §5.5: gpz1 checkpoints have a live execution surface — the
+             // probe retained the export under this snapshot's ref, so the
+@@ -846,6 +890,10 @@ public final class EngineCore {
+                let inbox = probeInbox, let pid = attachedApp?.pid,
+                inbox.connection(for: pid) != nil {
+                 if let post = inbox.checkpointRestore(pid: pid, ref: snapshot.snapshotId, domains: plan.domains) {
++                    registerRestoreApproval(
++                        snapshotId: snapshotId, mode: "rollback_full", hasSteps: false,
++                        outcome: "executed via gp-probe"
++                    )
+                     return [
+                         "snapshotId": snapshot.snapshotId,
+                         "baselineTreeDigest": snapshot.treeDigest,
+@@ -862,6 +910,10 @@ public final class EngineCore {
+                     message: "tier-1 restore execution refused by probe: \(inbox.lastResultError ?? "no result")"
+                 )
+             }
++            registerRestoreApproval(
++                snapshotId: snapshotId, mode: "rollback_full", hasSteps: false,
++                outcome: "planned only (no execution surface)"
++            )
+             return [
+                 "snapshotId": snapshot.snapshotId,
+                 "baselineTreeDigest": snapshot.treeDigest,
+@@ -882,24 +934,31 @@ public final class EngineCore {
+                 "rollbackExecuted": false,
+                 "executionSurface": "z5-probe-runtime",
+                 "probeVersion": probe.probeVersion,
+-                "consistent": true
++                // P5 §6.4 原文要求计划态回 consistent:true。这里保留该字段
++                // （不改方法表），但补一个 basis 说明它表达的是"计划自洽"，
++                // 不是"实测到状态一致"——面板与 agent 都不该把它读成后者。
++                "consistent": true,
++                "consistentBasis": "plan-only, state not re-measured"
+             ]
+         }
+         guard let snapshot = snapshot(withId: snapshotId) else {
+             throw GPError(code: .noSnapshot, message: "unknown snapshotId \(snapshotId)")
+         }
+ 
+-        // P5 §3.5: high-risk approval registration before every executed
+-        // restore form (compare / ffwd / rollback_full). Registration is
+-        // best-effort — the ledger is an audit surface, never a gate: a write
+-        // failure or rejected reason must not change restore semantics.
+-        registerRestoreApproval(snapshotId: snapshotId, mode: mode, hasSteps: steps != nil)
+-
++        // P5 §3.5: 高风险操作的审批登记。登记是 best-effort——台账是审计面，
++        // 不是闸门：写失败或原因被拒都不该改变 restore 语义。
++        // 但**登记的时机**必须晚于被测动作：此前它在动作之前就写下
++        // "restore executed: …"，而 ffwd 可能中途失败、档 1 计划态根本没执行，
++        // 于是一条不可抵赖的链上留下了没发生过的事（P5 §3.2 的定位恰是防抵赖）。
+         guard let steps else {
+             // Baseline-consistency form: compare current tree against the
+             // snapshot digest. confirmed/total stay 0 — no step ran.
+             let tree = try currentTreeDigest()
+             let consistent = tree.digest == snapshot.treeDigest
++            registerRestoreApproval(
++                snapshotId: snapshotId, mode: mode, hasSteps: false,
++                outcome: "executed"
++            )
+             return [
+                 "snapshotId": snapshot.snapshotId,
+                 "baselineTreeDigest": snapshot.treeDigest,
+@@ -925,23 +984,35 @@ public final class EngineCore {
+                     "operationId": outcome["operationId"] as? String ?? ""
+                 ])
+             } catch {
++                registerRestoreApproval(
++                    snapshotId: snapshotId, mode: mode, hasSteps: true,
++                    outcome: "failed at step \(index + 1)"
++                )
+                 throw GPError(
+                     code: .restoreStepFailed,
+-                    message: "ffwd step \(index) failed: \(error.localizedDescription)"
++                    message: "ffwd step \(index + 1) failed: \(error.localizedDescription)"
+                 )
+             }
+         }
+ 
+         // Post-roll-forward target tree for the consistency reference.
+-        let target = try? currentTreeDigest()
++        // 这里曾经用 `try?` 吞掉捕获失败：nil 进响应字典后 JSONSerialization
++        // 直接抛错，整包退化成一个不相干的 GP_E_INTERNAL（remedy 还在说
++        // "缩小 observe maxDepth"），而 `consistent:false` 又宣称了一个根本没
++        // 测到的结论。失败必须按它本来的面目上报。
++        let target = try currentTreeDigest()
++        registerRestoreApproval(
++            snapshotId: snapshotId, mode: mode, hasSteps: true,
++            outcome: "executed \(stepResults.count)/\(steps.count) steps"
++        )
+         return [
+             "snapshotId": snapshot.snapshotId,
+             "baselineTreeDigest": snapshot.treeDigest,
+             "steps": stepResults,
+             "confirmed": stepResults.count,
+             "total": steps.count,
+-            "targetDigest": target?.digest as Any,
+-            "consistent": target.map { $0.digest == snapshot.treeDigest } ?? false
++            "targetDigest": target.digest,
++            "consistent": target.digest == snapshot.treeDigest
+         ]
+     }
+ 
+@@ -949,15 +1020,22 @@ public final class EngineCore {
+ 
+     /// P5 §3.5: registers one high-risk approval record for an executed
+     /// restore. Best-effort and non-blocking by design.
+-    private func registerRestoreApproval(snapshotId: String, mode: String?, hasSteps: Bool) {
++    /// 登记一次高风险 restore。`outcome` 由**实际结局**生成（executed /
++    /// failed at step N / planned only），不再由调用前的猜测写死。
++    private func registerRestoreApproval(
++        snapshotId: String,
++        mode: String?,
++        hasSteps: Bool,
++        outcome: String
++    ) {
+         let label = mode ?? (hasSteps ? "ffwd" : "compare")
+         approvalGate?.append(
+             operationRef: snapshotId,
+             operationType: "restore",
+             riskTier: .high,
+             decision: .approve,
+-            approvedBy: "daemon:auto",
+-            reason: "restore executed: \(label)"
++            approvedBy: ApprovalGate.autoApprover,
++            reason: "restore \(outcome): \(label)"
+         )
+     }
+ 
+diff --git a/engine/Sources/GlassPaneEngine/EvidenceStore.swift b/engine/Sources/GlassPaneEngine/EvidenceStore.swift
+index 7b51b5ca..6e1e0e98 100644
+--- a/engine/Sources/GlassPaneEngine/EvidenceStore.swift
++++ b/engine/Sources/GlassPaneEngine/EvidenceStore.swift
+@@ -47,6 +47,8 @@ public final class EvidenceStore {
+     public static let fileExtension = "json"
+ 
+     private(set) var directory: String
++    /// 构造时给定的目录——`useDefaultDirectory()` 的落点。
++    private let constructionDirectory: String
+ 
+     /// Archive retention cap. Writes exceeding this prune the oldest entries
+     /// (by mtime) so the active directory stays bounded (spec v1.6 §12.2).
+@@ -70,25 +72,44 @@ public final class EvidenceStore {
+     ///   - maxAgeDays: age-based TTL; nil disables ageing. Values < 1 are
+     ///     clamped to nil (disabled) rather than "delete on write".
+     ///   - now: clock for age computation (defaults to the wall clock).
++    /// 档案目录必须显式给出。`directory: nil` 曾默认回落到
++    /// `~/.glasspane/evidence/`，于是任何一次"忘了传目录"的构造——尤其是单测——
++    /// 都会往用户的真实证据档案里写、并按保留策略删里面的旧件。生产侧的真实
++    /// 目录只有一个入口：`live()`（见 `ProjectRegistryIsolationTests`）。
+     public init(
+-        directory: String? = nil,
++        directory: String,
+         maxFiles: Int? = nil,
+         maxAgeDays: Int? = nil,
+         now: @escaping () -> Date = { Date() }
+     ) {
+-        self.directory = directory ?? EvidenceStore.defaultDirectory
++        self.directory = directory
++        self.constructionDirectory = directory
+         let requested = maxFiles ?? EvidenceStore.defaultMaxFiles
+         self.maxFiles = max(requested, 1)
+         self.maxAgeDays = maxAgeDays.map { $0 >= 1 ? $0 : nil } ?? nil
+         self.now = now
+     }
+ 
++    /// 生产档案根：`~/.glasspane/evidence/`。仅 daemon 使用。
++    public static func live() -> EvidenceStore {
++        EvidenceStore(directory: defaultDirectory)
++    }
++
+     /// Update the active store directory (called when the active project
+     /// changes on attach; spec v1.5 §9.3).
+     public func setDirectory(_ dir: String) {
+         directory = dir
+     }
+ 
++    /// 回到**本档案被构造时**的目录。
++    ///
++    /// 切换活跃项目时"这个项目没配档案路径"要复位，但复位的终点不是
++    /// `EvidenceStore.defaultDirectory`（那是 `~/.glasspane/evidence/`，会把一个
++    /// 注入的临时档案重定向到用户的真实档案里），而是这个实例自己的起点。
++    public func useDefaultDirectory() {
++        directory = constructionDirectory
++    }
++
+     /// Update the age-based TTL retention (P5 §9.2). Values < 1 are clamped
+     /// to a disabled state (nil) — never "delete on write".
+     public func setRetention(maxAgeDays: Int?) {
+diff --git a/engine/Sources/GlassPaneEngine/PermissionStatus.swift b/engine/Sources/GlassPaneEngine/PermissionStatus.swift
+index 5c1c5adb..4866b2ae 100644
+--- a/engine/Sources/GlassPaneEngine/PermissionStatus.swift
++++ b/engine/Sources/GlassPaneEngine/PermissionStatus.swift
+@@ -109,13 +109,13 @@ public struct PermissionDescriptor: Equatable, Sendable {
+             kind: .screenRecording,
+             displayName: "屏幕录制",
+             purposeText: "对比操作前后的画面像素，界面变化靠它来确认",
+-            degradationText: "缺少时：只看界面结构和数值，画面变化无法判定，相关结论会更保守"
++            degradationText: "只看界面结构和数值，画面变化无法判定，相关结论会更保守"
+         ),
+         PermissionDescriptor(
+             kind: .developerTools,
+             displayName: "开发者工具",
+             purposeText: "让调试器附加到进程，用于崩溃现场等深度检查",
+-            degradationText: "缺少时：深度调试通道不可用（默认路径不依赖它），下方“验证调试能力”可得实测结论"
++            degradationText: "深度调试通道不可用（默认路径不依赖它），点「验证调试能力」可得实测结论"
+         ),
+     ]
+ 
+diff --git a/engine/Sources/GlassPaneEngine/ProjectRegistry.swift b/engine/Sources/GlassPaneEngine/ProjectRegistry.swift
+index f74d0941..11816c96 100644
+--- a/engine/Sources/GlassPaneEngine/ProjectRegistry.swift
++++ b/engine/Sources/GlassPaneEngine/ProjectRegistry.swift
+@@ -12,12 +12,35 @@ public final class ProjectRegistry {
+ 
+     public let filePath: String
+     private var projects: [ProjectEntry] = []
++    /// 文件存在但读不回（损坏/截断/字段不符）时为 true。
++    ///
++    /// 没有这个标记时，损坏的 projects.json 会被 `load()` 静默当成"0 个项目"，
++    /// 而紧接着的任何一次 `create()`/`remove()` 就把空表覆写上去——用户的注册项
++    /// 无声丢失，且再也找不回。同仓 `ApprovalGate.loadFailed` 已是这个口径
++    /// （P5 §3.4「不把损坏读成空台账」），两处标准此前不一致，现在对齐：
++    /// 载入失败 → 拒绝覆写，直到进程重启重新读取。
++    ///
++    /// 这个锁**故意不做自动解锁**：调用方此刻内存里是一份"从损坏文件得来的空表"，
++    /// 而磁盘可能已被用户手工修好并装有真实条目。要么自动重读（丢掉本次刚写的
++    /// 那一条），要么照旧覆写（丢掉文件里全部真条目）——两个方向都是无声丢数据，
++    /// 所以唯一诚实的处理是拒绝写入并让人重启进程，让读取和写入来自同一份状态。
++    public private(set) var loadFailed = false
+ 
+-    public init(filePath: String = ProjectRegistry.defaultProjectsPath) {
++    /// 路径必须显式给出。这是有意的：`swift test` 曾因默认路径而每次运行都往
++    /// 开发者的真实 `~/.glasspane/projects.json` 里写假项目（审计 A-1，实测造成
++    /// 一次不可恢复的覆盖）。生产侧的"真实路径"只有 `live()` 这一个入口，
++    /// 单测侧则必须注入临时目录（`Tests` 里的 `ephemeralProjectRegistry()`）。
++    public init(filePath: String) {
+         self.filePath = filePath
+         load()
+     }
+ 
++    /// 生产注册表：`~/.glasspane/projects.json`。仅 daemon 与其一次性 CLI 子命令
++    /// 使用；任何测试构造它都应当被判为缺陷（`ProjectRegistryIsolationTests`）。
++    public static func live() -> ProjectRegistry {
++        ProjectRegistry(filePath: defaultProjectsPath)
++    }
++
+     /// All registered projects (snapshot).
+     public var all: [ProjectEntry] { projects }
+ 
+@@ -71,8 +94,13 @@ public final class ProjectRegistry {
+             evidenceStoragePath: evidenceStoragePath,
+             createdAt: isoString(now())
+         )
+-        projects.append(entry)
+-        save()
++        // 先落盘、成功后才改内存：`projects.remove(at:)` 先行的话，一旦写入抛错
++        // 内存里就没有了这条而磁盘上还在——长驻的 daemon 会带着这份幻影继续
++        // 应答（`--project-prune` 的 pruned 计数也正是从这里读的）。
++        var candidate = projects
++        candidate.append(entry)
++        try save(candidate)
++        projects = candidate
+         return entry
+     }
+ 
+@@ -93,6 +121,7 @@ public final class ProjectRegistry {
+                 message: "unknown projectId \(projectId)"
+             )
+         }
++        var candidate = projects
+         if let displayName {
+             guard !displayName.isEmpty else {
+                 throw GPError(code: .badParams, message: "displayName must not be empty")
+@@ -103,15 +132,16 @@ public final class ProjectRegistry {
+                     message: "displayName exceeds \(ProjectEntry.maxDisplayNameLength) characters"
+                 )
+             }
+-            projects[index].displayName = displayName
++            candidate[index].displayName = displayName
+         }
+-        if let bundleId { projects[index].bundleId = bundleId }
+-        if let pid { projects[index].pid = pid }
+-        if let recipeConfigPath { projects[index].recipeConfigPath = recipeConfigPath }
+-        if let calibrationAssetsPath { projects[index].calibrationAssetsPath = calibrationAssetsPath }
+-        if let evidenceStoragePath { projects[index].evidenceStoragePath = evidenceStoragePath }
+-        let entry = projects[index]
+-        save()
++        if let bundleId { candidate[index].bundleId = bundleId }
++        if let pid { candidate[index].pid = pid }
++        if let recipeConfigPath { candidate[index].recipeConfigPath = recipeConfigPath }
++        if let calibrationAssetsPath { candidate[index].calibrationAssetsPath = calibrationAssetsPath }
++        if let evidenceStoragePath { candidate[index].evidenceStoragePath = evidenceStoragePath }
++        let entry = candidate[index]
++        try save(candidate)
++        projects = candidate
+         return entry
+     }
+ 
+@@ -124,8 +154,10 @@ public final class ProjectRegistry {
+                 message: "unknown projectId \(projectId)"
+             )
+         }
+-        projects.remove(at: index)
+-        save()
++        var candidate = projects
++        candidate.remove(at: index)
++        try save(candidate)
++        projects = candidate
+         return true
+     }
+ 
+@@ -133,26 +165,87 @@ public final class ProjectRegistry {
+ 
+     private func load() {
+         guard FileManager.default.fileExists(atPath: filePath) else { return }
+-        guard let data = FileManager.default.contents(atPath: filePath) else { return }
+-        guard let decoded = try? JSONDecoder().decode([ProjectEntry].self, from: data) else { return }
++        guard let data = FileManager.default.contents(atPath: filePath) else {
++            loadFailed = true
++            return
++        }
++        guard let decoded = try? JSONDecoder().decode([ProjectEntry].self, from: data) else {
++            loadFailed = true
++            return
++        }
+         projects = decoded
+     }
+ 
+-    private func save() {
+-        let encoder = JSONEncoder()
+-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+-        guard let data = try? encoder.encode(projects) else { return }
++    /// 写入的是 `candidate`（还没生效的那份表），成功之后调用方才 adopt 它——
++    /// 失败时内存状态保持与磁盘一致，长驻的 daemon 不会带着幻影条目继续应答。
++    ///
++    /// 载入失败即拒绝覆写（否则一次写入就把全部注册项抹平）。三条都是
++    /// "报成功之前先确认真的成功了"：编码失败、写入失败不再被 `try?` 咽掉
++    /// （此前 `create()` 会在什么都没落盘的情况下返回成功）；写完读回比对
++    /// （磁盘满/权限改过/替换中断，都只会让 `write` 不抛错而内容不对）；
++    /// `replaceItemAt` 留下的备份件必须清掉，否则每次写入都在目录里留一份
++    /// 含全部注册项的旧副本。
++    private func save(_ candidate: [ProjectEntry]) throws {
++        guard !loadFailed else {
++            throw GPError(
++                code: .internalError,
++                message: "registry at \(filePath) exists but could not be decoded; refusing to overwrite it, because this process is holding an empty table read from that unreadable file. Remedy: make the file readable again (restore it from a copy), then restart the background service so it re-reads: `node <repo>/installer/cli.js --restore-launchd`, or the restart button in the GlassPane panel. Writes stay refused until the process restarts."
++            )
++        }
++        let data: Data
++        do {
++            let encoder = JSONEncoder()
++            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
++            data = try encoder.encode(candidate)
++        } catch {
++            throw GPError(
++                code: .internalError,
++                message: "could not encode registry (\(candidate.count) entries) for \(filePath): \(error.localizedDescription)"
++            )
++        }
+         // Atomic write: tmp + rename (same filesystem ⇒ atomic on macOS).
+-        let tmpPath = filePath + ".tmp"
++        // 临时文件名必须唯一：daemon 与一次性 CLI 进程共用同一个 projects.json，
++        // 固定的 ".tmp" 后缀会让两个写入者互相踩对方的中间文件。
++        let tmpPath = filePath + ".\(UUID().uuidString).tmp"
++        let destination = URL(fileURLWithPath: filePath)
+         do {
+-            try data.write(to: URL(fileURLWithPath: tmpPath))
+-            _ = try FileManager.default.replaceItemAt(
+-                URL(fileURLWithPath: filePath),
++            try data.write(to: URL(fileURLWithPath: tmpPath), options: [.atomic])
++            if let backup = try? FileManager.default.replaceItemAt(
++                destination,
+                 withItemAt: URL(fileURLWithPath: tmpPath)
+-            )
++            ), backup != destination {
++                // 被换下来的原件以备份名留在原地；留着它就是留一份旧注册表副本。
++                try? FileManager.default.removeItem(at: backup)
++            } else {
++                // replaceItemAt 失败：中间文件必须清掉，不能留下 .tmp 让下次写入踩到。
++                try? FileManager.default.removeItem(atPath: tmpPath)
++                try data.write(to: destination, options: [.atomic])
++            }
+         } catch {
+-            // Fallback: direct write.
+-            try? data.write(to: URL(fileURLWithPath: filePath))
++            try? FileManager.default.removeItem(atPath: tmpPath)
++            throw GPError(
++                code: .internalError,
++                message: "could not write registry to \(filePath): \(error.localizedDescription)"
++            )
++        }
++        try verifySaved(data, to: filePath)
++    }
++
++    /// 读回校验：文件里的字节必须与刚编码出的那份一致。
++    /// 不一致即抛错——注册表的语义是"这条注册项已经存好了"，说成了却没存就是
++    /// 在审计面上撒谎。
++    private func verifySaved(_ data: Data, to path: String) throws {
++        guard FileManager.default.fileExists(atPath: path) else {
++            throw GPError(code: .internalError, message: "registry write reported no error but \(path) does not exist")
++        }
++        guard let onDisk = FileManager.default.contents(atPath: path) else {
++            throw GPError(code: .internalError, message: "registry written but \(path) could not be read back for verification")
++        }
++        guard onDisk == data else {
++            throw GPError(
++                code: .internalError,
++                message: "registry write did not land: \(path) holds \(onDisk.count) bytes, expected \(data.count)"
++            )
+         }
+     }
+ 
+diff --git a/engine/Sources/glasspane-settings/GlassPaneSettingsApp.swift b/engine/Sources/glasspane-settings/GlassPaneSettingsApp.swift
+index 13f1c184..d0436173 100644
+--- a/engine/Sources/glasspane-settings/GlassPaneSettingsApp.swift
++++ b/engine/Sources/glasspane-settings/GlassPaneSettingsApp.swift
+@@ -1,16 +1,19 @@
+ import SwiftUI
+ 
+-/// GlassPane 设置面板入口（P1 spec v1.2 §6.2）。
++/// GlassPane 面板入口（P1 spec v1.2 §6.2，控制台化见同文件 §12）。
+ ///
+-/// 主窗口 = 权限清单卡片 + daemon 状态卡 + 拒绝降级形态折叠区；
++/// 主窗口 = 左侧导航（权限 / 证据档案 / 项目 / 审批台账）+ 右侧内容；
+ /// 菜单栏项 = 轻量入口（打开主窗口 / 刷新 / 退出）。
+-/// 面板不持久化任何配置：权限状态实时检测，刷新即重查。
++/// 面板不持久化任何配置：权限状态实时检测，档案每次进页重读。
+ @main
+ struct GlassPaneSettingsApp: App {
+     @StateObject private var model: SettingsModel
++    @StateObject private var console: ConsoleModel
+ 
+     init() {
+-        _model = StateObject(wrappedValue: SettingsModel(socketPath: Self.resolveSocketPath()))
++        let settings = SettingsModel(socketPath: Self.resolveSocketPath())
++        _model = StateObject(wrappedValue: settings)
++        _console = StateObject(wrappedValue: ConsoleModel())
+     }
+ 
+     /// 解析 `--socket-path <path>`（与 daemon CLI 同语义；缺省用默认路径）。
+@@ -36,9 +39,21 @@ struct GlassPaneSettingsApp: App {
+ 
+     var body: some Scene {
+         WindowGroup("GlassPane 设置") {
+-            SettingsPanelView()
++            ConsoleRootView()
+                 .environmentObject(model)
+-                .frame(minWidth: 520, minHeight: 560)
++                .environmentObject(console)
++                .frame(minWidth: 820, minHeight: 560)
++        }
++        .commands {
++            // 键盘入口：菜单栏里"刷新"要同时刷新权限与档案，与侧栏底部那枚
++            // 按钮同一语义，不留两套口径。
++            CommandGroup(after: .toolbar) {
++                Button("刷新状态") {
++                    model.refresh()
++                    console.refreshAll()
++                }
++                .keyboardShortcut("r", modifiers: [.command])
++            }
+         }
+         MenuBarExtra("GlassPane", systemImage: "gearshape.2") {
+             Button("打开设置面板") {
+@@ -52,6 +67,7 @@ struct GlassPaneSettingsApp: App {
+             }
+             Button("刷新状态") {
+                 model.refresh()
++                console.refreshAll()
+             }
+             Divider()
+             Button("退出") {
+@@ -59,4 +75,4 @@ struct GlassPaneSettingsApp: App {
+             }
+         }
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/engine/Sources/glasspane-settings/SettingsModel.swift b/engine/Sources/glasspane-settings/SettingsModel.swift
+index b694cf0d..b4c06a56 100644
+--- a/engine/Sources/glasspane-settings/SettingsModel.swift
++++ b/engine/Sources/glasspane-settings/SettingsModel.swift
+@@ -90,7 +90,7 @@ final class SettingsModel: ObservableObject {
+ 
+     /// 与 daemon 默认一致的 socket 路径。
+     public static func defaultSocketPath() -> String {
+-        NSHomeDirectory() + "/.glasspane/engine.sock"
++        DaemonProbe.defaultSocketPath
+     }
+ 
+     init(
+@@ -122,7 +122,7 @@ final class SettingsModel: ObservableObject {
+     // MARK: - 引导动作（P1 v1.2 §11.2：由 daemon 自己申请，面板只导航）
+ 
+     /// 权限卡的统一引导入口：
+-    ///  1. 已授权 → no-op；
++    ///  1. 已授权 → 只把系统设置里对应那一页打开（按钮语义是"查看"）；
+     ///  2. 取到 daemon 身份 → `launchctl submit` 让 daemon 以**自身身份**发起
+     ///     系统申请，随后打开对应系统面板深链；
+     ///  3. 取不到 daemon 身份 → 只打开深链并如实说明"面板代申请会记错主体"，
+@@ -136,6 +136,11 @@ final class SettingsModel: ObservableObject {
+             return
+         case .accessibility, .inputMonitoring, .screenRecording:
+             if status(of: kind) == .granted {
++                // 已授权时按钮的语义是"跳到系统设置里那一行"，所以必须真的跳。
++                // 早先这里直接 return，用户点一个写着"查看"的按钮却毫无反应。
++                pendingGuideKind = kind
++                pendingGuideText = "系统设置已打开，\(PermissionGuide.descriptorName(for: kind))这一项当前是开启的。"
++                PermissionGuide.openSystemPane(for: kind)
+                 return
+             }
+             if let binaryPath = daemon.subject?.binaryPath {
+diff --git a/engine/Sources/glasspane-settings/SettingsPanelView.swift b/engine/Sources/glasspane-settings/SettingsPanelView.swift
+index 6a8c03d4..d47f6064 100644
+--- a/engine/Sources/glasspane-settings/SettingsPanelView.swift
++++ b/engine/Sources/glasspane-settings/SettingsPanelView.swift
+@@ -2,13 +2,16 @@ import SwiftUI
+ import UniformTypeIdentifiers
+ import GlassPaneEngine
+ 
+-/// 设置面板主窗口（P1 spec v1.2 §6.2）。
++/// 权限页（P1 spec v1.2 §6.2 的 onboarding 面，控制台默认落点）。
+ ///
+-/// 布局：拖拽引导条（可拖动的 app 图标 + 操作说明）→ 权限清单逐项卡片（图标/
+-/// 名称/用途/状态徽标/引导按钮，卡片即落点）→ daemon 状态卡（socket 路径、
+-/// 存活、协议版本）→ 拒绝降级形态说明折叠区。窗口打开后每 1s 轮询一次权限
+-/// 实测状态，授权完成即自动点亮（拖拽只能打开系统面板，授权动作由用户在系统
+-/// 设置里完成，本面板只是替用户精确导航）。
++/// 布局：状态总览 → 拖拽引导条（可拖动的后台服务图标）→ 引导横幅 →
++/// 权限清单逐项卡片（卡片即落点）→ 后台服务卡 → 拒绝降级形态折叠区。
++///
++/// 呈现纪律（与 §11.7 同源，改动时三条都不能破）：
++///  1. 每张卡的前导图标仍是 `Image(systemName: iconName)`——它的符号名就是
++///     P1-C6 真机冒烟用来定位卡片的无障碍标识，换符号等于换掉闸门；
++///  2. 状态由"形状 + 带标识的图标"双表达，不依赖颜色（色盲可用）；
++///  3. 状态真源是 daemon 自报席位，面板不代测；读不到就显示"未验证"。
+ struct SettingsPanelView: View {
+     @EnvironmentObject private var model: SettingsModel
+ 
+@@ -19,6 +22,7 @@ struct SettingsPanelView: View {
+         ScrollView {
+             VStack(alignment: .leading, spacing: 16) {
+                 header
++                overviewStrip
+                 DragGuideBannerView()
+                 if let guideText = model.pendingGuideText {
+                     GuideBannerView(kind: model.pendingGuideKind, text: guideText) {
+@@ -31,6 +35,8 @@ struct SettingsPanelView: View {
+                 degradationSection
+             }
+             .padding(20)
++            .frame(maxWidth: 760, alignment: .leading)
++            .frame(maxWidth: .infinity, alignment: .leading)
+         }
+         .background(Color(nsColor: .windowBackgroundColor))
+         .onAppear(perform: startPolling)
+@@ -39,32 +45,54 @@ struct SettingsPanelView: View {
+ 
+     private var header: some View {
+         VStack(alignment: .leading, spacing: 4) {
+-            Text("GlassPane 设置")
++            Text("权限")
+                 .font(.title2.bold())
+-            Text("这些权限需要你在系统设置里勾选。每张卡说明它的用途和缺少时的表现；状态自动检测，改动后点「刷新」。")
++            Text("这几项要你在系统设置里勾选。每张卡写明它的用途和缺少时的表现；状态自动检测，改动后点「刷新」。")
+                 .font(.callout)
+                 .foregroundStyle(.secondary)
++                .fixedSize(horizontal: false, vertical: true)
+         }
+     }
+ 
+-    private var permissionSection: some View {
+-        VStack(alignment: .leading, spacing: 12) {
+-            HStack(spacing: 8) {
+-                Text("权限").font(.headline)
+-                Spacer()
++    /// 一眼能看懂的总览：还差几项、差哪几项。省掉"逐张卡看一遍"的负担。
++    private var overviewStrip: some View {
++        let pending = model.entries.filter { $0.kind != .developerTools && $0.status != .granted }
++        return HStack(spacing: 10) {
++            Image(systemName: pending.isEmpty ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
++                .font(.title3)
++                .foregroundStyle(pending.isEmpty ? Color.green : Color.orange)
++            VStack(alignment: .leading, spacing: 3) {
++                Text(pending.isEmpty ? "必备权限已全部授权" : "还有 \(pending.count) 项必备权限没授权")
++                    .font(.callout.weight(.semibold))
++                Text(pending.isEmpty
++                     ? "开发者工具是可选的深度调试通道，不影响日常使用。"
++                     : pending.map { $0.descriptor.displayName }.joined(separator: "、")
++                     + " 缺得越多，能验证的通道越少。")
++                    .font(.caption)
++                    .foregroundStyle(.secondary)
+             }
+-            // 主体声明（P1 v1.2 §11.2）：状态真源是 daemon 自报席位，面板不代测。
+-            Text(subjectLine)
+-                .font(.caption)
+-                .foregroundStyle(.secondary)
+-                .textSelection(.enabled)
+-            // 授权已落但运行实例读不到（TCC 判定按进程缓存，§11.4）→ 给出重启入口。
++            Spacer()
++        }
++        .padding(12)
++        .consoleCard(tint: pending.isEmpty ? .green : .orange)
++    }
++
++    private var permissionSection: some View {
++        VStack(alignment: .leading, spacing: 10) {
++            SectionHeader(
++                title: "权限清单",
++                subtitle: subjectLine,
++                systemImage: "lock.shield"
++            )
++            // 授权已落但运行实例读不到（TCC 判定按进程缓存）→ 给出重启入口。
+             // 不自动重启：那会中断正在进行的 act，必须由用户点。
+             if !model.kindsNeedingRestart.isEmpty {
+                 HStack(alignment: .top, spacing: 8) {
+-                    Text(model.restartHint)
+-                        .font(.caption)
++                    Image(systemName: "arrow.triangle.2.circlepath.circle")
+                         .foregroundStyle(.orange)
++                    Text(model.restartHint)
++                        .font(.callout)
++                        .fixedSize(horizontal: false, vertical: true)
+                     Spacer()
+                     Button("重启后台服务") { model.restartDaemon() }
+                         .controlSize(.small)
+@@ -112,81 +140,97 @@ struct SettingsPanelView: View {
+             return PermissionGuide.daemonOfflineText + "；" + PermissionGuide.panelSubjectDisclaimer
+         }
+         let identity = subject.hasBundleIdentity ? "已打包应用" : "未打包（系统设置列表内只显示文件名）"
+-        return "授权主体：\(subject.tccEntryName)（\(identity)）· \(subject.binaryPath)"
++        return "授权主体：\(subject.tccEntryName)（\(identity)）"
+     }
+ 
+     private var daemonSection: some View {
+-        VStack(alignment: .leading, spacing: 8) {
+-            HStack {
+-                Text("Daemon 状态").font(.headline)
++        VStack(alignment: .leading, spacing: 10) {
++            HStack(spacing: 8) {
++                SectionHeader(title: "后台服务", systemImage: "desktopcomputer")
+                 Spacer()
+                 if model.isRefreshing {
+-                    ProgressView().controlSize(.small)
++                    HStack(spacing: 5) {
++                        ProgressView().controlSize(.small)
++                        Text("检测中").font(.caption).foregroundStyle(.secondary)
++                    }
+                 } else {
+-                    Button("刷新") { model.refresh() }
+-                        .controlSize(.small)
+-                        .accessibilityIdentifier(PermissionGuide.refreshIdentifier)
++                    Button {
++                        model.refresh()
++                    } label: {
++                        Label("刷新", systemImage: "arrow.clockwise")
++                    }
++                    .controlSize(.small)
++                    .accessibilityIdentifier(PermissionGuide.refreshIdentifier)
+                 }
+             }
+-            VStack(alignment: .leading, spacing: 6) {
+-                statusRow("Socket", model.daemon.socketPath)
+-                statusRow("存活", model.daemon.reachable ? "运行中" : "未运行")
+-                if let version = model.daemon.version {
+-                    statusRow("版本", "glasspaned \(version)")
+-                }
+-                if let protocolVersion = model.daemon.protocolVersion {
+-                    statusRow("协议", protocolVersion)
+-                }
+-                if let pid = model.daemon.pid {
+-                    statusRow("PID", "\(pid)")
++            VStack(alignment: .leading, spacing: 8) {
++                HStack(spacing: 8) {
++                    StatusDotView(tone: model.daemon.reachable ? .good : .bad)
++                    Text(model.daemon.reachable ? "运行中" : "未运行")
++                        .font(.callout.weight(.medium))
++                    if let version = model.daemon.version {
++                        ChipView(text: "glasspaned \(version)", color: .secondary)
++                    }
++                    if let protocolVersion = model.daemon.protocolVersion {
++                        ChipView(text: "协议 \(protocolVersion)", color: .secondary)
++                    }
++                    if let pid = model.daemon.pid {
++                        ChipView(text: "PID \(pid)", color: .secondary, systemImage: "number")
++                    }
++                    Spacer()
+                 }
++                PathRowView(label: "Socket", path: model.daemon.socketPath, identifierKey: "socket")
+                 if let subject = model.daemon.subject {
+-                    statusRow("主体", subject.tccEntryName)
+-                    statusRow("主体路径", subject.hasBundleIdentity ? (subject.bundlePath ?? subject.binaryPath) : subject.binaryPath)
++                    PathRowView(
++                        label: "程序",
++                        path: subject.hasBundleIdentity
++                            ? (subject.bundlePath ?? subject.binaryPath)
++                            : subject.binaryPath,
++                        identifierKey: "binary"
++                    )
+                 }
+                 if let error = model.lastRefreshError {
+-                    Text(error).font(.caption).foregroundStyle(.red)
++                    HStack(spacing: 5) {
++                        Image(systemName: "exclamationmark.triangle")
++                            .font(.caption)
++                            .foregroundStyle(.red)
++                        Text(error)
++                            .font(.caption)
++                            .foregroundStyle(.red)
++                            .textSelection(.enabled)
++                    }
+                 }
+             }
+-            .padding(12)
+-            .background(Color(nsColor: .controlBackgroundColor))
+-            .clipShape(RoundedRectangle(cornerRadius: 8))
++            .consoleCard()
+         }
+     }
+ 
+     private var degradationSection: some View {
+         VStack(alignment: .leading, spacing: 8) {
+-            Text("拒绝降级形态").font(.headline)
++            Text("不勾选会怎样").font(.headline)
+             DisclosureGroup {
+-                VStack(alignment: .leading, spacing: 8) {
++                VStack(alignment: .leading, spacing: 10) {
+                     ForEach(model.entries) { entry in
+                         VStack(alignment: .leading, spacing: 2) {
+-                            Text(entry.descriptor.displayName).font(.callout.bold())
+-                            Text(entry.descriptor.degradationText)
++                            Text(entry.descriptor.displayName)
++                                .font(.callout.weight(.medium))
++                            Text("缺少时：" + entry.descriptor.degradationText)
+                                 .font(.caption)
+                                 .foregroundStyle(.secondary)
++                                .fixedSize(horizontal: false, vertical: true)
+                         }
+-                        .padding(.top, 4)
++                        .padding(.top, 2)
+                     }
+                 }
++                .frame(maxWidth: .infinity, alignment: .leading)
+                 .padding(.top, 8)
+             } label: {
+-                Text("下面的每一项都标了缺少该权限时的实际表现，便于你决定勾或不勾。")
++                Text("每一项都写明缺少该权限时的实际表现，便于你决定勾或不勾。")
+                     .font(.callout)
++                    .foregroundStyle(.secondary)
+             }
+-        }
+-    }
+-
+-    private func statusRow(_ label: String, _ value: String) -> some View {
+-        HStack(alignment: .top, spacing: 8) {
+-            Text(label)
+-                .font(.callout)
+-                .foregroundStyle(.secondary)
+-                .frame(width: 56, alignment: .leading)
+-            Text(value)
+-                .font(.callout.monospaced())
+-                .textSelection(.enabled)
+-            Spacer()
++            .padding(12)
++            .consoleCard()
+         }
+     }
+ 
+@@ -225,7 +269,7 @@ struct SettingsPanelView: View {
+     }
+ }
+ 
+-/// 拖拽引导条：顶部可拖动的 app 图标 + 说明（拖 → 打开系统面板 → 授权后自动
++/// 拖拽引导条：顶部可拖动的后台服务图标 + 说明（拖 → 打开系统面板 → 授权后自动
+ /// 点亮）。拖拽源由 `PermissionGuide.dragSource(for:)` 决定（P1 v1.2 §11.3）：
+ /// daemon 有 bundle 身份时提供 **daemon 真身 .app 的 fileURL**（可直接拖进系统
+ /// 设置权限列表，条目带可读名与图标）；裸二进制形态下只能提供纯文本导航。
+@@ -234,11 +278,7 @@ struct DragGuideBannerView: View {
+ 
+     var body: some View {
+         HStack(spacing: 12) {
+-            Image(systemName: "app")
+-                .font(.system(size: 30))
+-                .foregroundStyle(Color.accentColor)
+-                .padding(8)
+-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.accentColor.opacity(0.12)))
++            dragIcon
+                 .help("按住并拖到此页下方的权限卡上")
+ 
+             VStack(alignment: .leading, spacing: 3) {
+@@ -247,16 +287,17 @@ struct DragGuideBannerView: View {
+                 Text(model.dragSourceHint)
+                     .font(.caption)
+                     .foregroundStyle(.secondary)
++                    .fixedSize(horizontal: false, vertical: true)
+             }
+ 
+             Spacer()
+         }
+         .padding(12)
+         .background(Color.accentColor.opacity(0.07))
+-        .clipShape(RoundedRectangle(cornerRadius: 8))
++        .clipShape(RoundedRectangle(cornerRadius: ConsoleTheme.cardRadius, style: .continuous))
+         .overlay(
+-            RoundedRectangle(cornerRadius: 8)
+-                .stroke(Color.accentColor.opacity(0.35), lineWidth: 1)
++            RoundedRectangle(cornerRadius: ConsoleTheme.cardRadius, style: .continuous)
++                .stroke(Color.accentColor.opacity(0.30), lineWidth: 1)
+         )
+         .onDrag {
+             switch model.dragSource {
+@@ -268,6 +309,26 @@ struct DragGuideBannerView: View {
+             }
+         }
+     }
++
++    /// 图标用后台服务自己的真实 app 图标。此前固定用 SF Symbol "app"，
++    /// 它渲染成一个空框，用户看到的就是"一个坏掉的方块要我拖"。
++    private var dragIcon: some View {
++        let bundlePath = model.daemon.subject?.bundlePath
++        return Group {
++            if let icon = AppIconLoader.icon(forPath: bundlePath) {
++                Image(nsImage: icon)
++                    .resizable()
++                    .aspectRatio(contentMode: .fit)
++            } else {
++                Image(systemName: "app.dashed")
++                    .font(.system(size: 24))
++                    .foregroundStyle(Color.accentColor)
++            }
++        }
++        .frame(width: 38, height: 38)
++        .padding(6)
++        .background(RoundedRectangle(cornerRadius: 10).fill(Color.accentColor.opacity(0.12)))
++    }
+ }
+ 
+ /// 引导进行中横幅：展示最近一次落点/按钮触发的引导文案与所属权限，可手动关闭。
+@@ -278,34 +339,49 @@ struct GuideBannerView: View {
+ 
+     private var tint: Color {
+         guard let kind else { return .accentColor }
+-        switch kind {
+-        case .accessibility:
+-            return .blue
+-        case .inputMonitoring:
+-            return .orange
+-        case .screenRecording:
+-            return .purple
+-        case .developerTools:
+-            return .gray
+-        }
++        return PermissionTint.color(for: kind)
+     }
+ 
+     var body: some View {
+         HStack(alignment: .top, spacing: 8) {
+-            Image(systemName: "info.circle.fill")
++            Image(systemName: "arrow.forward.circle.fill")
+                 .foregroundStyle(tint)
+             Text(text)
+                 .font(.callout)
+                 .textSelection(.enabled)
+-            Spacer()
+-            Button("关闭") {
++                .fixedSize(horizontal: false, vertical: true)
++            Spacer(minLength: 6)
++            Button {
+                 onDismiss()
++            } label: {
++                Image(systemName: "xmark")
++                    .font(.caption.weight(.bold))
+             }
++            .buttonStyle(.borderless)
+             .controlSize(.small)
++            .help("关闭这条提示")
++            .accessibilityLabel("关闭引导提示")
+         }
+         .padding(10)
+         .background(tint.opacity(0.08))
+         .clipShape(RoundedRectangle(cornerRadius: 8))
++        .overlay(
++            RoundedRectangle(cornerRadius: 8)
++                .stroke(tint.opacity(0.25), lineWidth: 1)
++        )
++        .accessibilityIdentifier("gp-guide-banner")
++    }
++}
++
++/// 四类权限的固定配色（横幅与卡片共用，避免两处各写一遍 switch）。
++enum PermissionTint {
++    static func color(for kind: PermissionKind) -> Color {
++        switch kind {
++        case .accessibility: return .blue
++        case .inputMonitoring: return .orange
++        case .screenRecording: return .purple
++        case .developerTools: return .gray
++        }
+     }
+ }
+ 
+@@ -341,9 +417,9 @@ struct PermissionCardView: View {
+         case .denied:
+             return .red
+         case .notDetermined:
+-            return .gray
++            return .secondary
+         case .unverifiable:
+-            return .gray
++            return .secondary
+         }
+     }
+ 
+@@ -399,10 +475,12 @@ struct PermissionCardView: View {
+         }
+     }
+ 
++    /// 引导按钮标题。已授权时不再显示一个"灰掉的已授权"——那既重复徽标信息，
++    /// 又让人以为界面坏了；改成仍然有效的动作：跳到系统设置里那一行。
+     private var buttonTitle: String {
+         switch entry.status {
+         case .granted:
+-            return "已授权"
++            return "在系统设置中查看"
+         case .denied:
+             return "打开系统设置"
+         case .notDetermined:
+@@ -417,22 +495,26 @@ struct PermissionCardView: View {
+     var body: some View {
+         HStack(alignment: .center, spacing: 12) {
+             Image(systemName: iconName)
+-                .font(.title3)
++                .font(.system(size: 17, weight: .medium))
+                 .foregroundStyle(badgeColor)
+-                .frame(width: 32)
++                .frame(width: 22, height: 22)
++                .padding(9)
++                .background(
++                    RoundedRectangle(cornerRadius: 8)
++                        .fill(badgeColor.opacity(0.10))
++                )
+ 
+-            VStack(alignment: .leading, spacing: 2) {
+-                HStack(spacing: 8) {
++            VStack(alignment: .leading, spacing: 3) {
++                HStack(spacing: 7) {
+                     Text(entry.descriptor.displayName).font(.callout.bold())
+-                    BadgeView(text: badgeText, color: badgeColor)
+-                    // 机器核验面：observe 读到该 identifier 即证明卡片确实按此状态
+-                    // 渲染（形状本身表达状态，不靠颜色）。
+-                    Image(systemName: PermissionGuide.statusIcon(for: entry.status))
+-                        .font(.caption)
+-                        .foregroundStyle(badgeColor)
+-                        .accessibilityIdentifier(
+-                            PermissionGuide.statusIdentifier(kind: entry.kind, status: entry.status)
++                    BadgeView(
++                        text: badgeText,
++                        color: badgeColor,
++                        statusIcon: PermissionGuide.statusIcon(for: entry.status),
++                        statusIdentifier: PermissionGuide.statusIdentifier(
++                            kind: entry.kind, status: entry.status
+                         )
++                    )
+                     if entry.statusNote != nil {
+                         Image(systemName: "arrow.clockwise.circle")
+                             .font(.caption)
+@@ -444,6 +526,11 @@ struct PermissionCardView: View {
+                 Text(entry.descriptor.purposeText)
+                     .font(.caption)
+                     .foregroundStyle(.secondary)
++                    .fixedSize(horizontal: false, vertical: true)
++                Text("缺少时：" + entry.descriptor.degradationText)
++                    .font(.caption2)
++                    .foregroundStyle(.tertiary)
++                    .fixedSize(horizontal: false, vertical: true)
+                 if let capabilityLine {
+                     // 带时刻的探测结论，与实时席位分列，不互相冒充。结论旁边放一枚
+                     // 带标识的图标：Text 内容不进 AXTitle（P6 §0 F6），"到底渲染成
+@@ -459,17 +546,20 @@ struct PermissionCardView: View {
+                             .font(.caption2)
+                             .foregroundStyle(.secondary)
+                             .textSelection(.enabled)
++                            .fixedSize(horizontal: false, vertical: true)
+                     }
++                    .padding(.top, 1)
+                 }
+                 if let statusNote = entry.statusNote {
+                     // 状态来源注记：daemon 未上报席位时如实说明，不冒充已测。
+                     Text(statusNote)
+                         .font(.caption2)
+                         .foregroundStyle(.orange)
++                        .fixedSize(horizontal: false, vertical: true)
+                 }
+             }
+ 
+-            Spacer()
++            Spacer(minLength: 8)
+ 
+             HStack(spacing: 6) {
+                 if onVerifyCapability != nil {
+@@ -480,22 +570,30 @@ struct PermissionCardView: View {
+                     .accessibilityIdentifier(PermissionGuide.verifyCapabilityIdentifier)
+                     .disabled(capabilityBusy)
+                 }
+-                Button(buttonTitle) {
+-                    onGuide(entry.kind)
++                // 已授权时用次要样式，未授权时用主行动样式；两种 ButtonStyle
++                // 类型不同，不能三元合并，只能分支渲染。
++                Group {
++                    if entry.status == .granted {
++                        Button(buttonTitle) { onGuide(entry.kind) }
++                            .buttonStyle(.bordered)
++                    } else {
++                        Button(buttonTitle) { onGuide(entry.kind) }
++                            .buttonStyle(.borderedProminent)
++                    }
+                 }
+-                .buttonStyle(.borderedProminent)
+                 .controlSize(.small)
+                 // 控件标识：按钮标题不进 AXTitle，按标题 act 选不中元素。
+                 .accessibilityIdentifier(PermissionGuide.guideIdentifier(for: entry.kind))
+-                .disabled(entry.status == .granted)
+             }
+         }
+         .padding(12)
++        .frame(maxWidth: .infinity, alignment: .leading)
+         .background(Color(nsColor: .controlBackgroundColor))
+-        .clipShape(RoundedRectangle(cornerRadius: 8))
++        .clipShape(RoundedRectangle(cornerRadius: ConsoleTheme.cardRadius, style: .continuous))
+         .overlay(
+-            RoundedRectangle(cornerRadius: 8)
+-                .stroke(isDropTargeted ? Color.accentColor : Color.clear, lineWidth: 2)
++            RoundedRectangle(cornerRadius: ConsoleTheme.cardRadius, style: .continuous)
++                .stroke(isDropTargeted ? Color.accentColor : ConsoleTheme.cardStroke,
++                        lineWidth: isDropTargeted ? 2 : 1)
+         )
+         .onDrop(
+             of: [UTType.fileURL, UTType.plainText],
+@@ -589,20 +687,46 @@ struct PermissionCardDropDelegate: DropDelegate {
+     }
+ }
+ 
+-/// 状态徽标（三态着色 + unverifiable 灰描边）。
++/// 状态徽标：文字 + 一枚表达状态的图标，图标带无障碍标识供自动化判读
++/// （形状而非颜色承载状态，色盲可用）。三态着色 + unverifiable 灰描边。
+ struct BadgeView: View {
+     let text: String
+     let color: Color
++    /// 状态图标（SF Symbol 名）；nil 时不渲染图标。
++    var statusIcon: String? = nil
++    /// 图标上的无障碍标识（`PermissionGuide.statusIdentifier`）。
++    var statusIdentifier: String? = nil
+ 
+     var body: some View {
+-        Text(text)
+-            .font(.caption2.weight(.semibold))
+-            .padding(.horizontal, 6)
+-            .padding(.vertical, 2)
+-            .foregroundStyle(color)
+-            .overlay(
+-                RoundedRectangle(cornerRadius: 4)
+-                    .stroke(color.opacity(0.6), lineWidth: 1)
+-            )
++        HStack(spacing: 3) {
++            if let statusIcon {
++                Image(systemName: statusIcon)
++                    .font(.system(size: 9, weight: .bold))
++                    .modifier(BadgeIdentifier(identifier: statusIdentifier))
++            }
++            Text(text)
++        }
++        .font(.caption2.weight(.semibold))
++        .padding(.horizontal, 6)
++        .padding(.vertical, 2)
++        .foregroundStyle(color)
++        .background(color.opacity(0.10))
++        .clipShape(Capsule())
++        .overlay(
++            Capsule().stroke(color.opacity(0.55), lineWidth: 1)
++        )
+     }
+-}
+\ No newline at end of file
++}
++
++/// 状态图标必须始终挂上标识（缺标识时 §11.7 的机器判读就断了），
++/// 但仍要求显式给值，避免误挂到别的徽标上。
++private struct BadgeIdentifier: ViewModifier {
++    let identifier: String?
++    func body(content: Content) -> some View {
++        if let identifier {
++            content.accessibilityIdentifier(identifier)
++        } else {
++            content
++        }
++    }
++}
+diff --git a/engine/Sources/glasspaned/main.swift b/engine/Sources/glasspaned/main.swift
+index d1e6cd10..894caf3b 100644
+--- a/engine/Sources/glasspaned/main.swift
++++ b/engine/Sources/glasspaned/main.swift
+@@ -34,6 +34,8 @@ private struct Options {
+     var pruneOlderThanDays = 30
+     var maintenanceProjectId: String?
+     var pruneDryRun = false
++    var projectPrune = false
++    var projectRemoveId: String?
+     var evidenceStats = false
+     var c33Enabled = true
+     var checkDeveloperTools = false
+@@ -130,6 +132,14 @@ private func parseArguments(_ arguments: [String]) -> ParseResult {
+             }
+             index += 1
+             options.maintenanceProjectId = arguments[index]
++        case "--project-prune":
++            options.projectPrune = true
++        case "--project-remove":
++            guard index + 1 < arguments.count, !arguments[index + 1].hasPrefix("--") else {
++                return .error("--project-remove requires a project ID")
++            }
++            index += 1
++            options.projectRemoveId = arguments[index]
+         case "--dry-run":
+             options.pruneDryRun = true
+         case "--socket-path":
+@@ -172,11 +182,13 @@ private func printUsage() {
+         glasspaned --recipe-validate <path>
+         glasspaned --approval-audit
+         glasspaned --approval-verify
++        glasspaned --project-prune [--dry-run]
++        glasspaned --project-remove <project-id> [--dry-run]
+         glasspaned --prune-evidence [--older-than <days>] [--project <id>] [--dry-run]
+         glasspaned --evidence-stats [--project <id>]
+ 
+     OPTIONS:
+-        --socket-path <path>   Unix socket path (default: ~/.glasspane/engine.sock)
++        --socket-path <path>   Unix socket path (default: \(DaemonProbe.defaultSocketPath))
+         --verbose             Log frames and state transitions to stderr
+         --grant-accessibility  Onboarding: prompt for accessibility permission
+         --check-screen-permission   Print screen recording permission state
+@@ -205,7 +217,7 @@ private func printUsage() {
+                                  operation-right mutex; act never blocks on user input)
+         --no-probe           Disable the P6 probe socket (Z5 black-box only;
+                                  handlerProbe/stateDiff signals stay null)
+-        --probe-socket-path <path>  Probe listener path (default ~/.glasspane/probe.sock)
++        --probe-socket-path <path>  Probe listener path (default \(DaemonProbe.defaultProbeSocketPath))
+         --force-socket       Take over the socket even when a live daemon is
+                                  already serving it (default: refuse and exit 65)
+         --list-projects        List all registered projects (JSON) and exit
+@@ -228,7 +240,7 @@ private func printUsage() {
+ }
+ 
+ private func defaultSocketPath() -> String {
+-    NSHomeDirectory() + "/.glasspane/engine.sock"
++    DaemonProbe.defaultSocketPath
+ }
+ 
+ // MARK: - Permission subject surface (P1 spec v1.2 §11.2)
+@@ -465,7 +477,7 @@ if let kind = options.requestPermission {
+ // MARK: - P1 project management commands (spec v1.4 §3)
+ 
+ if options.listProjects {
+-    let registry = ProjectRegistry()
++    let registry = ProjectRegistry.live()
+     let encoder = JSONEncoder()
+     encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+     if let data = try? encoder.encode(registry.all) {
+@@ -477,8 +489,123 @@ if options.listProjects {
+     exit(0)
+ }
+ 
++// MARK: - Test-residue project pruning (GUI 控制台「项目」页的写入面)
++
++if options.projectPrune {
++    // 面板不直接改 projects.json：运行中的 daemon 内存里持有一份注册表，
++    // 面板侧覆写会被它下一次写盘冲掉。修剪因此只有这一条写入路径，
++    // 并且如实报告"要不要重启后台服务才生效"。
++    let registry = ProjectRegistry.live()
++    let residue = registry.all.filter { LocalArchive.isTestResidue($0) }
++    let totalBefore = registry.all.count
++    let socketPath = options.socketPath ?? defaultSocketPath()
++    var pruned: [String] = []
++    var failures: [String] = []
++    if !options.pruneDryRun {
++        for entry in residue {
++            do {
++                if try registry.remove(entry.projectId) { pruned.append(entry.projectId) }
++            } catch let error as GPError {
++                // 一条失败不能让其余条目也停在"未尝试"，但绝不能继续被算成已修剪：
++                // 此前 pruned 直接取命中数，写入被拒绝（损坏表拒覆写）时照样报成功。
++                failures.append("\(entry.projectId): \(error.message)")
++            } catch {
++                failures.append("\(entry.projectId): \(error.localizedDescription)")
++            }
++        }
++    }
++    let payload: [String: Any] = [
++        "dryRun": options.pruneDryRun,
++        "total": totalBefore,
++        "matched": residue.count,
++        "pruned": pruned.count,
++        "prunedProjectIds": pruned,
++        "failed": failures.count,
++        "failures": failures,
++        "remaining": registry.all.count,
++        "loadFailed": registry.loadFailed,
++        // 有活着的 daemon 时，磁盘上的修剪要重启后才被它看见。
++        "requiresDaemonRestart": !pruned.isEmpty
++            && DaemonProbe().reachable(socketPath: socketPath),
++        "projects": residue.map { entry -> [String: Any] in
++            [
++                "projectId": entry.projectId,
++                "displayName": entry.displayName,
++                "bundleId": entry.bundleId ?? NSNull(),
++                "evidenceStoragePath": entry.evidenceStoragePath ?? NSNull(),
++                "createdAt": entry.createdAt
++            ]
++        }
++    ]
++    if let data = try? JSONSerialization.data(
++        withJSONObject: payload, options: [.sortedKeys, .prettyPrinted]
++    ) {
++        FileHandle.standardOutput.write(data)
++        FileHandle.standardOutput.write(Data("\n".utf8))
++    }
++    // 退出码必须能被上游判定：命中 5 条只删掉 3 条不是成功。
++    let unaccounted = !options.pruneDryRun && residue.count != pruned.count + failures.count
++    exit(registry.loadFailed || !failures.isEmpty || unaccounted ? 1 : 0)
++}
++
++// MARK: - Single project removal (GUI 控制台「项目」页的写入面)
++
++if let removeId = options.projectRemoveId {
++    let registry = ProjectRegistry.live()
++    let socketPath = options.socketPath ?? defaultSocketPath()
++    if options.pruneDryRun {
++        // `--dry-run` 对单条删除同样要成立：此前它只被 `--project-prune` 读，
++        // 带上它的 remove 会静默真删。预览与实删必须是同一个判定。
++        let found = registry.get(removeId) != nil
++        let payload: [String: Any] = [
++            "dryRun": true,
++            "wouldRemove": removeId,
++            "found": found,
++            "remaining": registry.all.count,
++            "loadFailed": registry.loadFailed
++        ]
++        if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) {
++            FileHandle.standardOutput.write(data)
++            FileHandle.standardOutput.write(Data("\n".utf8))
++        }
++        exit(found ? 0 : 3)
++    }
++    var removed = 0
++    do {
++        if try registry.remove(removeId) { removed = 1 }
++    } catch let error as GPError {
++        // 未知 id 与"注册表读不开拒绝覆写"是两种结局，必须分开报：
++        // 后者意味着用户的档案已损坏，面板要显示损坏而不是"没找到"。
++        let payload: [String: Any] = [
++            "removed": 0,
++            "projectId": removeId,
++            "error": error.code.rawValue,
++            "loadFailed": registry.loadFailed
++        ]
++        if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) {
++            FileHandle.standardOutput.write(data)
++            FileHandle.standardOutput.write(Data("\n".utf8))
++        }
++        exit(error.code == .notFound ? 3 : 1)
++    } catch {
++        exit(1)
++    }
++    let payload: [String: Any] = [
++        "removed": removed,
++        "projectId": removeId,
++        "remaining": registry.all.count,
++        // 活着的 daemon 仍持有旧内存表，磁盘改动要重启后才被它看见。
++        "requiresDaemonRestart": DaemonProbe().reachable(socketPath: socketPath)
++    ]
++    if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) {
++        FileHandle.standardOutput.write(data)
++        FileHandle.standardOutput.write(Data("\n".utf8))
++    }
++    exit(0)
++}
++
+ if let activeId = options.activeProjectId {
+-    let registry = ProjectRegistry()
++    let registry = ProjectRegistry.live()
+     if let entry = registry.get(activeId) {
+         FileHandle.standardOutput.write(
+             Data("active project: \(entry.projectId) (\(entry.displayName))\n".utf8)
+@@ -564,7 +691,7 @@ if options.pruneEvidence || options.evidenceStats {
+     // evidenceStoragePath → 默认目录；无项目维度 → 默认证据目录。
+     let dir: String
+     if let projectId = options.maintenanceProjectId {
+-        let registry = ProjectRegistry()
++        let registry = ProjectRegistry.live()
+         guard let entry = registry.get(projectId) else {
+             FileHandle.standardError.write(
+                 Data("{\"error\": \"unknown project \(projectId)\"}\n".utf8)
+@@ -664,8 +791,7 @@ if options.c33Enabled {
+ var probeInbox: ProbeInbox?
+ var probeServer: ProbeSocketServer?
+ if options.probeEnabled {
+-    let probeSocketPath = options.probeSocketPath
+-        ?? NSHomeDirectory() + "/.glasspane/probe.sock"
++    let probeSocketPath = options.probeSocketPath ?? DaemonProbe.defaultProbeSocketPath
+     let inbox = ProbeInbox()
+     let server = ProbeSocketServer(socketPath: probeSocketPath, inbox: inbox, log: log)
+     do {
+@@ -680,7 +806,8 @@ if options.probeEnabled {
+ }
+ let core = EngineCore(
+     channel: channel,
+-    evidenceStore: EvidenceStore(),
++    projectRegistry: ProjectRegistry.live(),
++    evidenceStore: EvidenceStore.live(),
+     attributionGuard: attributionGuard,
+     degradationTracker: DegradationTracker(),
+     metricsProbe: ProcessMetricsProbe(),
+diff --git a/engine/Tests/GlassPaneEngineTests/ApprovalGateTests.swift b/engine/Tests/GlassPaneEngineTests/ApprovalGateTests.swift
+index 92501fc0..83c734d4 100644
+--- a/engine/Tests/GlassPaneEngineTests/ApprovalGateTests.swift
++++ b/engine/Tests/GlassPaneEngineTests/ApprovalGateTests.swift
+@@ -320,11 +320,40 @@ final class ApprovalGateEngineIntegrationTests: XCTestCase {
+         XCTAssertEqual(record.operationType, "restore")
+         XCTAssertEqual(record.riskTier, .high)
+         XCTAssertEqual(record.decision, .approve)
+-        XCTAssertEqual(record.approvedBy, "daemon:auto")
+-        XCTAssertTrue(record.reason.hasPrefix("restore executed:"))
++        XCTAssertEqual(record.approvedBy, ApprovalGate.autoApprover)
++        XCTAssertEqual(
++            ApprovalGate.autoApprover, "daemon:auto",
++            "自批身份是台账审计口径的一部分：改这个值要过规格，不能顺手改常量"
++        )
++        XCTAssertEqual(record.reason, "restore executed: compare")
+         XCTAssertTrue(gate.verifyChain().valid)
+     }
+ 
++    /// A-4 的实际断言：链上的这句话必须由**真实结局**生成。
++    /// 早先的写法是在动作之前写死 "restore executed: …"，于是中途失败的 ffwd
++    /// 也在不可抵赖的链上留下了一件没发生过的事。
++    func testFailedStepRegistersTheActualOutcomeNotAClaimedSuccess() throws {
++        let channel = ScriptedChannel(fallbackTree: TestTrees.standard)
++        channel.actionError = ChannelError.actRejected(reason: "scripted rejection")
++        let gate = ApprovalGate()
++        let core = try makeCore(channel: channel, gate: gate)
++
++        let snap = try core.snapshot(maxDepth: 6)
++        guard let snapshotId = snap["snapshotId"] as? String else {
++            return XCTFail("no snapshotId")
++        }
++        let step: (Selector, Action) = (Selector(role: "AXButton", title: "Submit"), .press)
++        XCTAssertThrowsError(try core.restore(snapshotId: snapshotId, steps: [step], mode: nil)) { error in
++            let gpError = error as! GPError
++            XCTAssertEqual(gpError.code, .restoreStepFailed)
++            XCTAssertTrue(gpError.message.contains("step 1"), gpError.message)
++        }
++        XCTAssertEqual(gate.count, 1)
++        let reason = gate.chain().first?.reason ?? ""
++        XCTAssertEqual(reason, "restore failed at step 1: ffwd")
++        XCTAssertFalse(reason.contains("executed"), "失败的 ffwd 不能在台账里被说成执行过：\(reason)")
++    }
++
+     func testFfwdRestoreRegistersWithFfwdLabel() throws {
+         let channel = ScriptedChannel(fallbackTree: TestTrees.standard)
+         let gate = ApprovalGate()
+diff --git a/engine/Tests/GlassPaneEngineTests/EngineCoreTests.swift b/engine/Tests/GlassPaneEngineTests/EngineCoreTests.swift
+index a080d8be..9a06b326 100644
+--- a/engine/Tests/GlassPaneEngineTests/EngineCoreTests.swift
++++ b/engine/Tests/GlassPaneEngineTests/EngineCoreTests.swift
+@@ -108,16 +108,33 @@ final class EngineCoreTests: XCTestCase {
+         XCTAssertNotNil(pack.circuitBreaker.reason)
+     }
+ 
+-    func testDeadProcessRecordsT1Evidence() throws {
++    /// 操作前就已不在场的进程**不能**判 T1（"崩在本次操作里"是没发生过的断言）。
++    /// 此前这条用例正是按那个错误口径写的，现在钉住两个方向。
++    func testAlreadyDeadProcessIsNotClaimedAsCrashDuringOperation() throws {
+         try attach()
+         channel.alive = false
+         XCTAssertThrowsGPError(.actFailed) {
+             try core.act(selector: submitSelector, action: .press)
+         }
+         let pack = try core.lastEvidence(operationId: nil)
++        XCTAssertEqual(pack.signals.crash?.processAliveBefore, false)
+         XCTAssertEqual(pack.signals.crash?.processAliveAfter, false)
+         let (diagnosisClass, _) = Classifier.classify(pack)
++        XCTAssertNotEqual(diagnosisClass, .t1, "进程没启动不能被说成崩在我们的操作里")
++    }
++
++    func testProcessExitingDuringOperationRecordsT1() throws {
++        try attach()
++        // 存活序列 [true, false]：操作前在场、操作后没了。act 本身不必失败，
++        // T1 断言的是"退出发生在本次操作窗口内"这一归因。
++        channel.aliveSequence = [true, false]
++        _ = try core.act(selector: submitSelector, action: .press)
++        let pack = try core.lastEvidence(operationId: nil)
++        XCTAssertEqual(pack.signals.crash?.processAliveBefore, true)
++        XCTAssertEqual(pack.signals.crash?.processAliveAfter, false)
++        let (diagnosisClass, report) = Classifier.classify(pack)
+         XCTAssertEqual(diagnosisClass, .t1)
++        XCTAssertTrue(report.anomaly.contains("exited during the operation"))
+     }
+ 
+     func testUnresponsiveAppRecordsT2Evidence() throws {
+diff --git a/engine/Tests/GlassPaneEngineTests/EngineP1Batch2Tests.swift b/engine/Tests/GlassPaneEngineTests/EngineP1Batch2Tests.swift
+index ab65ea23..fe333ef6 100644
+--- a/engine/Tests/GlassPaneEngineTests/EngineP1Batch2Tests.swift
++++ b/engine/Tests/GlassPaneEngineTests/EngineP1Batch2Tests.swift
+@@ -140,7 +140,10 @@ final class EngineP1Batch2Tests: XCTestCase {
+         XCTAssertThrowsError(try core.restore(snapshotId: snapshotId, steps: steps)) { error in
+             let gpError = error as? GPError
+             XCTAssertEqual(gpError?.code, .restoreStepFailed)
+-            XCTAssertTrue(gpError?.message.contains("step 0 failed") == true)
++            // 步骤编号从 1 起：这条 message 会进不可抵赖的审批台账，
++            // "failed at step 0" 会被读成"第 0 步"，而第 2 步失败时写的是 "step 1"
++            // ——在审计面上指错步骤与没测到却上报同性质。
++            XCTAssertTrue(gpError?.message.contains("step 1 failed") == true)
+         }
+         XCTAssertEqual(channel.actionCallCount, 1, "only the first step is attempted before abort")
+     }
+diff --git a/engine/Tests/GlassPaneEngineTests/EngineP1Batch6Tests.swift b/engine/Tests/GlassPaneEngineTests/EngineP1Batch6Tests.swift
+index a85fe725..4072aaa2 100644
+--- a/engine/Tests/GlassPaneEngineTests/EngineP1Batch6Tests.swift
++++ b/engine/Tests/GlassPaneEngineTests/EngineP1Batch6Tests.swift
+@@ -19,13 +19,17 @@ final class EngineP1Batch6Tests: XCTestCase {
+     }
+ 
+     /// An EngineCore normalised to a writable temp archive + scripted channel.
++    /// `directory: nil` = **不挂档案**（`evidenceStore` 为 nil，纯内存），
++    /// 不再是"回落到 `~/.glasspane/evidence/`"：这个用例原本叫
++    /// "without archive"，实际却往用户的真实证据档案里写（A-1 的同一形状）。
++    /// 要写档案就必须显式给一个临时目录。
+     private func makeCore(
+         directory: String? = nil,
+         registry: ProjectRegistry? = nil
+     ) -> (core: EngineCore, channel: ScriptedChannel, store: EvidenceStore?) {
+         let channel = ScriptedChannel(fallbackTree: TestTrees.standard)
+         channel.fallbackCapture = TestImages.solid(100)
+-        let store = EvidenceStore(directory: directory)
++        let store = directory.map { EvidenceStore(directory: $0) }
+         let core = EngineCore(channel: channel, settle: {}, projectRegistry: registry, evidenceStore: store)
+         return (core, channel, store)
+     }
+@@ -167,7 +171,11 @@ final class EngineP1Batch6Tests: XCTestCase {
+ 
+     func testAttachWithProjectRoutesArchiveToProjectDir() throws {
+         let projectDir = tempDir()
+-        let registry = ProjectRegistry()
++        // 必须注入临时路径：`ProjectRegistry()` 默认落在 ~/.glasspane/projects.json，
++        // 那正是运行中 daemon 读写的真表。此前每次 `swift test` 都往用户注册表里
++        // 塞一条 com.example.app 假项目（实测已累积 68 条），且 maxProjects=128
++        // 一旦触顶，真实项目注册会直接 GP_E_PROJECT_LIMIT。
++        let registry = ProjectRegistry(filePath: tempDir() + "/projects.json")
+         let project = try registry.create(
+             displayName: "Proj",
+             bundleId: "com.example.app",
+diff --git a/engine/Tests/GlassPaneEngineTests/EngineP5Batch2Tests.swift b/engine/Tests/GlassPaneEngineTests/EngineP5Batch2Tests.swift
+index 128fc418..c7736455 100644
+--- a/engine/Tests/GlassPaneEngineTests/EngineP5Batch2Tests.swift
++++ b/engine/Tests/GlassPaneEngineTests/EngineP5Batch2Tests.swift
+@@ -380,6 +380,10 @@ final class EngineP5Batch2Tests: XCTestCase {
+         XCTAssertEqual(gate.count, 1)
+         XCTAssertEqual(gate.chain().first?.operationType, "restore")
+         XCTAssertEqual(gate.chain().first?.riskTier, .high)
+-        XCTAssertTrue(gate.chain().first?.reason.contains("rollback_full") == true)
++        XCTAssertEqual(gate.chain().first?.reason, "restore planned only (no execution surface): rollback_full")
++        XCTAssertFalse(
++            gate.chain().first?.reason.contains("executed") == true,
++            "档 1 计划态没有执行面，台账不得写成执行过（A-4）"
++        )
+     }
+ }
+\ No newline at end of file
+diff --git a/engine/Tests/GlassPaneEngineTests/EngineP5Batch3Tests.swift b/engine/Tests/GlassPaneEngineTests/EngineP5Batch3Tests.swift
+index dcc47ac2..25fc55f1 100644
+--- a/engine/Tests/GlassPaneEngineTests/EngineP5Batch3Tests.swift
++++ b/engine/Tests/GlassPaneEngineTests/EngineP5Batch3Tests.swift
+@@ -266,4 +266,50 @@ final class EngineP5Batch3Tests: XCTestCase {
+         XCTAssertEqual(removed, 1)
+         XCTAssertEqual(activeStore.stats().count, 0)
+     }
++
++    /// 没有档案的核心**不许**去删 `~/.glasspane/evidence/`。
++    /// 这是 A-1 的同形缺陷、后果更重的一版：一旦"没注入档案"回落到活目录，
++    /// 任何一个个测调用删档接口就会不可逆地清掉用户的真实证据档案。
++    func testPruneWithoutArchiveRefusesInsteadOfTouchingLiveArchive() throws {
++        let core = EngineCore(channel: ScriptedChannel(fallbackTree: TestTrees.standard))
++        XCTAssertThrowsError(try core.pruneEvidence(projectId: nil, olderThanDays: 1)) { error in
++            let gpError = error as! GPError
++            XCTAssertEqual(gpError.code, .internalError)
++            XCTAssertTrue(gpError.message.contains("no evidence archive"), gpError.message)
++        }
++    }
++
++    /// A-2 复位的落点是"本实例构造时的目录"，不是家目录常量：
++    /// 否则"attach 一个没配证据路径的项目"就把注入的临时档案重定向到真实档案。
++    func testAttachWithoutStoragePathResetsToTheStoresOwnDefault() throws {
++        let dirA = try makeTempDir("reset-a")
++        let dirB = try makeTempDir("reset-b")
++        defer {
++            try? FileManager.default.removeItem(atPath: dirA)
++            try? FileManager.default.removeItem(atPath: dirB)
++        }
++        let registry = ProjectRegistry(filePath: dirA + "/projects.json")
++        let withPath = try registry.create(
++            displayName: "With", bundleId: "com.example.app", pid: nil,
++            recipeConfigPath: nil, calibrationAssetsPath: nil, evidenceStoragePath: dirB,
++            now: { self.injectedNow }
++        )
++        let noPath = try registry.create(
++            displayName: "NoPath", bundleId: "com.example.app", pid: nil,
++            recipeConfigPath: nil, calibrationAssetsPath: nil, evidenceStoragePath: nil,
++            now: { self.injectedNow }
++        )
++        let store = EvidenceStore(directory: dirA)
++        let core = EngineCore(
++            channel: ScriptedChannel(fallbackTree: TestTrees.standard),
++            projectRegistry: registry,
++            evidenceStore: store
++        )
++
++        _ = try core.attach(bundleId: "com.example.app", pid: nil, projectId: withPath.projectId)
++        XCTAssertEqual(store.directory, dirB)
++        _ = try core.attach(bundleId: "com.example.app", pid: nil, projectId: noPath.projectId)
++        XCTAssertEqual(store.directory, dirA, "复位必须回到本实例的构造目录")
++        XCTAssertFalse(store.directory.contains("/.glasspane/"), store.directory)
++    }
+ }
+\ No newline at end of file
+diff --git a/engine/Tests/GlassPaneEngineTests/ProjectRegistryTests.swift b/engine/Tests/GlassPaneEngineTests/ProjectRegistryTests.swift
+index 32da62c9..ba119352 100644
+--- a/engine/Tests/GlassPaneEngineTests/ProjectRegistryTests.swift
++++ b/engine/Tests/GlassPaneEngineTests/ProjectRegistryTests.swift
+@@ -174,7 +174,7 @@ final class ProjectRegistryTests: XCTestCase {
+         let core = EngineCore(channel: channel, projectRegistry: registry)
+ 
+         // List (empty).
+-        let listResult = core.projectList()
++        let listResult = try core.projectList()
+         let projects = listResult["projects"] as! [[String: Any]]
+         XCTAssertEqual(projects.count, 0)
+ 
+@@ -199,7 +199,7 @@ final class ProjectRegistryTests: XCTestCase {
+         XCTAssertEqual(fetched["displayName"] as? String, "Engine Test")
+ 
+         // List (1 entry).
+-        let listAfter = core.projectList()
++        let listAfter = try core.projectList()
+         let projectsAfter = listAfter["projects"] as! [[String: Any]]
+         XCTAssertEqual(projectsAfter.count, 1)
+     }
+@@ -267,6 +267,113 @@ final class ProjectRegistryTests: XCTestCase {
+         _ = try core.attach(bundleId: "com.other", pid: nil, projectId: nil)
+         XCTAssertNil(core.activeProjectId)
+     }
++
++    // MARK: - Corrupt registry must not be overwritten (A-1/B-1 的拒绝分支)
++
++    /// 一个读不回的 projects.json：`loadFailed` 置位，写入被**拒绝**，磁盘上的
++    /// 字节一个都不动。此前这里是"损坏＝空表"，紧接着任何一次 create 就把用户的
++    /// 全部注册项覆掉——与 `ApprovalGate.loadFailed` 同口径修掉，用测试钉住。
++    func testCorruptRegistryRefusesToOverwriteAndLeavesBytesIntact() throws {
++        let path = tempFilePath()
++        defer { try? FileManager.default.removeItem(atPath: path) }
++        let garbage = Data("{ this is not a registry".utf8)
++        try garbage.write(to: URL(fileURLWithPath: path))
++
++        let registry = ProjectRegistry(filePath: path)
++        XCTAssertTrue(registry.loadFailed)
++        XCTAssertEqual(registry.count, 0)   // 内存里是空的，正因为如此才不能写出去
++
++        XCTAssertThrowsError(try registry.create(
++            displayName: "Would clobber",
++            bundleId: "com.example.test",
++            now: { self.testDate }
++        )) { error in
++            let gpError = error as! GPError
++            XCTAssertEqual(gpError.code, .internalError)
++            XCTAssertTrue(gpError.message.contains("refusing to overwrite"), gpError.message)
++            // 错误里必须给出**可执行**的补救，不能指向一个不存在的解锁接口。
++            XCTAssertTrue(gpError.message.contains("--restore-launchd"), gpError.message)
++            XCTAssertFalse(gpError.message.contains("recoverFromFailedLoad"), gpError.message)
++        }
++        XCTAssertEqual(FileManager.default.contents(atPath: path), garbage)
++        XCTAssertEqual(registry.count, 0, "被拒的写入不得改变内存状态")
++    }
++
++    /// 锁是**故意**不自解的：本进程这份表来自损坏文件，而磁盘可能已被修好并装有
++    /// 真条目——自动重读会丢掉刚写的这条，照旧覆写会丢掉文件里那批。唯一的出路是
++    /// 重启进程。修好文件后新建一个注册表，必须能正常读写。
++    func testFailedLoadLatchStaysUntilTheProcessReReadsTheFile() throws {
++        let path = tempFilePath()
++        defer { try? FileManager.default.removeItem(atPath: path) }
++        try Data("broken".utf8).write(to: URL(fileURLWithPath: path))
++
++        let stuck = ProjectRegistry(filePath: path)
++        XCTAssertTrue(stuck.loadFailed)
++
++        // 用户把文件修好了。
++        let repaired = "[{\"projectId\":\"prj_REPAIRED\",\"displayName\":\"Real\","
++            + "\"bundleId\":\"com.user.app\",\"createdAt\":\"2026-01-01T00:00:00.000Z\"}]"
++        try Data(repaired.utf8).write(to: URL(fileURLWithPath: path))
++
++        XCTAssertThrowsError(try stuck.create(
++            displayName: "Phantom", bundleId: "com.example.test", now: { self.testDate }
++        ))
++        let restarted = ProjectRegistry(filePath: path)   // 重启＝重新构造
++        XCTAssertFalse(restarted.loadFailed)
++        XCTAssertEqual(restarted.count, 1)
++        XCTAssertEqual(restarted.get("prj_REPAIRED")?.displayName, "Real")
++        _ = try restarted.create(displayName: "New", bundleId: "com.example.test", now: { self.testDate })
++        XCTAssertEqual(restarted.count, 2)
++    }
++
++    /// 写成功≠落盘成功：每次变更后读回比对，且目录里不留下中间件/备份件。
++    /// `replaceItemAt` 会把原件换成一个备份名留在原地——那是含全部注册项的旧副本。
++    func testSaveLandsOnDiskAndLeavesNoTempOrBackupFiles() throws {
++        let path = tempFilePath()
++        let dir = (path as NSString).deletingLastPathComponent
++        let base = (path as NSString).lastPathComponent
++        defer { try? FileManager.default.removeItem(atPath: path) }
++
++        let registry = ProjectRegistry(filePath: path)
++        for i in 0..<3 {
++            _ = try registry.create(
++                displayName: "App \(i)", bundleId: "com.example.test", now: { self.testDate }
++            )
++        }
++        let decoded = try JSONDecoder().decode(
++            [ProjectEntry].self, from: Data(try XCTUnwrap(FileManager.default.contents(atPath: path)))
++        )
++        XCTAssertEqual(decoded.count, 3, "磁盘上必须就是这 3 条")
++
++        let leftovers = try XCTUnwrap(
++            FileManager.default.contentsOfDirectory(atPath: dir)
++                .filter { $0.hasPrefix(base) && $0 != base }
++        )
++        XCTAssertEqual(leftovers, [], "中间件/备份件必须被清掉：\(leftovers)")
++    }
++
++    /// 没有注册表的核心在"被问到注册表"时报错，而不是回一份空列表。
++    /// 空列表会被 agent 与面板读成"用户没有注册任何项目"——那是没测出来的结论。
++    func testCoreWithoutRegistryErrorsInsteadOfClaimingEmpty() throws {
++        let channel = ScriptedChannel(fallbackTree: TestTrees.standard)
++        let core = EngineCore(channel: channel, settle: {})
++        XCTAssertNil(core.projectRegistry)
++
++        for call: () throws -> [String: Any] in [
++            { try core.projectList() },
++            { try core.projectGet(projectId: "prj_ANY") },
++            { try core.projectSet(projectId: nil, displayName: "X", bundleId: "com.example.test",
++                                  pid: nil, recipeConfigPath: nil, calibrationAssetsPath: nil,
++                                  evidenceStoragePath: nil) },
++        ] {
++            XCTAssertThrowsError(try call()) { error in
++                let gpError = error as! GPError
++                XCTAssertEqual(gpError.code, .internalError)
++                XCTAssertTrue(gpError.message.contains("no project registry"), gpError.message)
++            }
++        }
++        XCTAssertThrowsError(try core.attach(bundleId: "com.example.test", pid: nil, projectId: "prj_ANY"))
++    }
+ }
+ 
+ // MARK: - RecipeLoader tests (spec v1.4 §2, P1-E5)
+diff --git a/engine/Tests/GlassPaneEngineTests/TestSupport.swift b/engine/Tests/GlassPaneEngineTests/TestSupport.swift
+index bda4c063..38a3addd 100644
+--- a/engine/Tests/GlassPaneEngineTests/TestSupport.swift
++++ b/engine/Tests/GlassPaneEngineTests/TestSupport.swift
+@@ -16,6 +16,11 @@ final class ScriptedChannel: RuntimeChannel {
+     var app: AttachedApp
+     var attachError: ChannelError?
+     var alive = true
++    /// 逐次返回的存活序列（非 nil 时覆盖 `alive`）。用于表达"操作前活着、
++    /// 操作后没了"这种真崩溃形态——单一 `alive` 只能造出 before==after，
++    /// 于是崩溃类判定此前无法被单测覆盖。
++    var aliveSequence: [Bool]?
++    var aliveCallCount = 0
+     var pingResult: Result<Double, ChannelError> = .success(3)
+     var treeResults: [Result<AxTreeSnapshot, ChannelError>] = []
+     var fallbackTree: AxTreeSnapshot
+@@ -71,7 +76,12 @@ final class ScriptedChannel: RuntimeChannel {
+     }
+ 
+     func isProcessAlive() -> Bool {
+-        alive
++        if let sequence = aliveSequence {
++            let index = min(aliveCallCount, sequence.count - 1)
++            aliveCallCount += 1
++            return sequence[index]
++        }
++        return alive
+     }
+ 
+     func captureWindow() throws -> WindowCapture {
+diff --git a/engine/probe/Sources/probe-demo/ProbeDemoApp.swift b/engine/probe/Sources/probe-demo/ProbeDemoApp.swift
+index 24fcfe78..82e79e58 100644
+--- a/engine/probe/Sources/probe-demo/ProbeDemoApp.swift
++++ b/engine/probe/Sources/probe-demo/ProbeDemoApp.swift
+@@ -89,6 +89,16 @@ struct ContentView: View {
+     var body: some View {
+         ScrollView {
+             VStack(alignment: .leading, spacing: 10) {
++                // 自我说明。这个窗口会在跑真机冒烟时自己弹出来，看着像一
++                // 个没做完的灰框，很容易被误认成产品界面或残留垃圾。它不是产品
++                // 界面：它是 P6 §4 的合成对照 app，冒烟靠它的控件与节点数变化
++                // 钉诊断分类。此处刻意不参与任何断言（无 identifier 参与判定），
++                // 加它不改变任何分类结论。
++                Text("GlassPane 自检夹具窗口 · 由真机冒烟自动打开 · 关掉它只会让本次冒烟失败，不影响任何功能")
++                    .font(.caption)
++                    .foregroundStyle(.secondary)
++                    .fixedSize(horizontal: false, vertical: true)
++                    .accessibilityIdentifier("fixture-notice")
+                 Text("count: \(model.count)").accessibilityIdentifier("count-label")
+                 Text("drift: \(model.drift)").accessibilityIdentifier("drift-label")
+                 // ---- H6: replay panel (side-effect suppression subject) ----
+diff --git a/installer/cli.js b/installer/cli.js
+index a6e9e788..7ac31963 100755
+--- a/installer/cli.js
++++ b/installer/cli.js
+@@ -12,6 +12,10 @@
+  *
+  * 所有辅助函数均具名导出，供 node:test 单测（test/cli.test.mjs），主流程通过
+  * import.meta.url 守卫隔离，测试导入不会触发安装动作。
++ *
++ * 对外契约：退出码是脚本/agent 唯一机器可读的结论——0 = 产物就位**且**daemon 实测
++ * 应答过 hello（或本轮按要求压根不该起 daemon），1 = 未通过校验或构建/注册失败，
++ * 2 = 参数错误。install.sh 以 exec 委托，退出码原样透传。口径详见 usageText。
+  */
+ import { spawn, spawnSync } from 'node:child_process'
+ import { createInterface } from 'node:readline/promises'
+@@ -30,6 +34,13 @@ export const LAUNCHD_LABEL = 'com.glasspane.daemon'
+ export const LAUNCHD_DIR_NAME = 'Library/LaunchAgents'
+ export const LAUNCHD_FILE_NAME = `${LAUNCHD_LABEL}.plist`
+ 
++/** 分离启动后的**有界观察窗口**：spawn 失败（ENOENT、参数被拒）以异步 error 事件
++ *  落地，`/usr/bin/open` 目标缺失则以非零退出落地，两者都发生在启动后的几百毫秒
++ *  内，所以窗口要给足才能真的看见失败（旧值 150ms 常常在 `open` 退出前就收工，
++ *  等于那道退出码分支没有触发路径）。窗口外的崩溃仍然看不到——存活判定的真源
++ *  始终是收尾那次 socket hello 校验，不是这里。 */
++export const LAUNCH_SETTLE_MS = 600
++
+ /** bundle 安置目录与产物名（P1 v1.2 §11.1：daemon 必须有 bundle 身份，系统设置
+  *  的权限列表才会显示可读名与图标，「+」选择器也才找得到它。安置在
+  *  ~/Applications 而非 `.build` 隐藏目录，同一理由）。 */
+@@ -621,15 +632,90 @@ export async function confirm(question, { autoYes = false } = {}) {
+   }
+ }
+ 
+-/** 后台分离启动长驻进程（daemon / GUI），日志追加写盘，返回 PID。 */
+-export function startDetached(binPath, args, logPath) {
+-  const logStream = fs.openSync(logPath, 'a')
++/** 创建日志/socket 目录（`~/.glasspane`），一次性、幂等（A-8 的后半段）。
++ *
++ *  为什么必须由安装器在**写 plist 之前**做，而不是等 startDetached 顺手 mkdir：
++ *  `~/.glasspane` 同时是三样东西的落点——socket、launchd plist 的
++ *  StandardOutPath/StandardErrorPath、手动启动的日志。默认注册 launchd
++ *  （parseArgs 的 launchd 默认 true）时 bootstrap 的 RunAtLoad 会在安装器自己
++ *  那次 startDetached **之前**就把 daemon 拉起来，而后面"socket 已可达即跳过手动
++ *  启动"那条分支让手动分支根本不执行——于是全新机器上第一个进场的 spawner 是
++ *  launchd，而它要写的目录还不存在。startDetached 里的 mkdirSync 救不了这一枪。
++ *
++ *  不改变任何文件位置：只建目录，路径口径与 install() 里算出来的完全一致。 */
++export function ensureLogDir(logPath, { mkdir = fs.mkdirSync } = {}) {
++  const dir = path.dirname(logPath)
++  try {
++    mkdir(dir, { recursive: true })
++    return { ok: true, dir, error: null }
++  } catch (error) {
++    return { ok: false, dir, error: `日志/socket 目录不可用：${dir}（${error.message}）` }
++  }
++}
++
++/** 后台分离启动长驻进程（daemon / GUI），日志追加写盘。
++ *
++ *  返回 `{ ok, pid, error, exit }` 而不是裸 PID：spawn 的失败是**异步** error 事件，
++ *  此前函数只回 `child.pid`，于是"日志目录不存在 / 启动器路径不存在"这类
++ *  故障会先打印一句 `PID undefined`，再抛未捕获异常——用户看到的是一次成功
++ *  输出加一个崩溃栈。这里等一小段时间把 error 事件收进来。
++ *
++ *  窗口之后还有一件确定可观测的事：子进程是否**已经退出**。`child.on('error')`
++ *  只把失败写进一个没人读的变量，而秒退的子进程（参数被拒、bundle 校验失败、
++ *  日志写不进去）在窗口内收不到任何 error 事件，旧实现于是带着一个已经作废的
++ *  PID 返回 ok:true。现在读 `child.exitCode`/`child.signalCode`：非零退出或被
++ *  信号终止 → ok:false 并给出原因；退出码 0 仍算命令被受理（`/usr/bin/open`
++ *  就是"提交给 LaunchServices 后立刻 0 退出"的形态，把它判成失败是过度修复），
++ *  但窗口内观察到的退出状态会通过 `exit` 字段如实回传，调用方不得再说"进程在跑"。
++ *
++ *  如实边界：这是一次**有界观察**，不是存活证明——窗口外的崩溃、窗口之后才到的
++ *  error 事件都看不见；daemon 到底活没活，只有收尾那次 socket hello 校验说了算。
++ *
++ *  日志目录（`~/.glasspane`）由 install() 在建 plist、bootstrap 之前一次性创建
++ *  （见 ensureLogDir）；这里的 mkdirSync 只是给直接调用方与单测留的兜底。 */
++export async function startDetached(binPath, args, logPath, { settleMs = LAUNCH_SETTLE_MS, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
++  try {
++    fs.mkdirSync(path.dirname(logPath), { recursive: true })
++  } catch (error) {
++    return { ok: false, pid: null, error: `日志目录不可用：${error.message}`, exit: null }
++  }
++  let logStream
++  try {
++    logStream = fs.openSync(logPath, 'a')
++  } catch (error) {
++    return { ok: false, pid: null, error: `日志文件打不开：${error.message}`, exit: null }
++  }
+   const child = spawn(binPath, args, {
+     detached: true,
+     stdio: ['ignore', logStream, logStream],
+   })
++  let failure = null
++  child.on('error', (error) => { failure = `${error.message}` })
+   child.unref()
+-  return child.pid
++  // 给 spawn 的 error 事件一个落地窗口（ENOENT 在下一 tick 才到）。
++  await sleep(settleMs)
++  if (child.pid == null) {
++    return { ok: false, pid: null, error: failure ?? '子进程未起来（拿不到 PID）', exit: null }
++  }
++  // 'exit' 事件会在窗口内把 exitCode/signalCode 填上；两者都为 null 才是"窗口
++  // 结束时仍在运行"。（detached + unref 不影响 exitCode 的记账。）
++  const exit = child.exitCode !== null || child.signalCode !== null
++    ? { code: child.exitCode, signal: child.signalCode }
++    : null
++  if (failure) {
++    return { ok: false, pid: null, error: `${failure}`, exit }
++  }
++  if (exit && (exit.code !== 0 || exit.signal !== null)) {
++    const how = exit.signal ? `被信号 ${exit.signal} 终止` : `以退出码 ${exit.code} 结束`
++    return {
++      ok: false,
++      pid: null,
++      error: `子进程 ${child.pid} 在 ${settleMs}ms 观察窗口内就${how}，回传的是作废的 PID。`
++        + `注意：窗口外的崩溃与 error 事件看不到，本结论是有界观察而非存活证明。`,
++      exit,
++    }
++  }
++  return { ok: true, pid: child.pid, error: null, exit }
+ }
+ 
+ /** bundle 形态的 `open` 参数（纯函数）。
+@@ -700,6 +786,14 @@ export function usageText() {
+     '  --skip-build       跳过 npm/tsc/swift 编译（已构建过时使用）',
+     '  -h, --help         显示本帮助',
+     '',
++    '退出码（脚本/agent 调用方读这个，别读屏幕文案）:',
++    '  0  安装完成且 daemon 实测应答 hello；或本轮按要求压根不该有 daemon',
++    '     （--no-daemon 且 --no-launchd）',
++    '  1  收尾未通过 hello 校验（daemon 没起来/不应答），或构建/产物/launchd 出错',
++    '  2  命令行参数错误',
++    '  注：install.sh 用 exec 委托本文件，退出码原样透传，所以 `curl | sh` 的',
++    '      $? 就是这里的结论。',
++    '',
+   ].join('\n')
+ }
+ 
+@@ -730,6 +824,7 @@ export function nextStepsText({
+   rootDir,
+   socketPath,
+   guiOpened,
++  daemonVerified = true,
+   daemon = { viaBundle: false, path: null },
+   settingsApp = null,
+ }) {
+@@ -739,6 +834,14 @@ export function nextStepsText({
+   return [
+     paint('后续使用说明', 'bold'),
+     '',
++    // daemon 没实测应答时，后面所有"已装好"的措辞都不成立——把这条摆在最前面，
++    // 而不是让人照着说明接完 MCP 才发现连不上。补救命令必须是**真路径**（本函数
++    // 已经拿到 rootDir），印 "<仓库目录>" 占位符等于没给可执行的东西。
++    ...(daemonVerified ? [] : [
++      paint('⚠ 后台服务未通过 hello 校验：下面第 1 步接好的 MCP 客户端会连不上 daemon。', 'red'),
++      `   先修这一步：node "${path.join(rootDir, 'installer', 'cli.js')}" --restore-launchd`,
++      '',
++    ]),
+     '1. MCP 客户端（Claude Desktop / Cursor / 任意 MCP host）接入配置片段：',
+     '',
+     mcpClientConfigSnippet({ rootDir, socketPath }),
+@@ -748,9 +851,17 @@ export function nextStepsText({
+     daemon.viaBundle
+       ? '   在系统设置的对应权限列表里应能看到「GlassPane Daemon」（带图标，可用「+」选择或从 Finder 拖入）。'
+       : '   当前 daemon 是裸二进制形态，权限列表里只会显示文件名「glasspaned」（无图标，「+」选择器看不到隐藏目录）；重跑安装（默认打包 .app）可获得带图标的条目。',
+-    guiOpened
+-      ? '   面板已打开：点权限卡「授权」会让 daemon 以自身身份发起申请并跳转到对应系统面板。'
+-      : `   打开面板：open "${settingsAppHint}"（点权限卡「授权」即由 daemon 自身发起申请）。`,
++    // guiOpened 的口径 = 启动命令被受理且未报错退出（bundle 形态经 `/usr/bin/open`，
++    // 目标缺失/被 LaunchServices 拒绝时它返回非零 → 走下面那条手工指引）。窗口是否
++    // 真出现在屏幕上没实测过，而且 `-g` 本就不抢焦点，得把这层边界写在话里。
++    ...(guiOpened ? [
++      '   面板已打开（口径：启动命令已发出且在观察窗口内未报错退出——bundle 形态走的',
++      '   `open` 在目标 bundle 缺失时会非零退出，未报错即产物确实在；窗口外的失败看不',
++      `   到，所以没看到窗口属正常（-g 不抢焦点），再起一次：open "${settingsAppHint}"）。`,
++      '   点权限卡「授权」会让 daemon 以自身身份发起申请并跳转到对应系统面板。',
++    ] : [
++      `   打开面板：open "${settingsAppHint}"（点权限卡「授权」即由 daemon 自身发起申请）。`,
++    ]),
+     `   验证 daemon 自报的席位与主体：${daemon.path ?? path.join(rootDir, 'engine', '.build', 'release', DAEMON_EXE_NAME)} --permissions`,
+     '   口径提醒：daemon 必须由 launchd/登录项拉起，权限自报才等于真实席位；从终端或',
+     '   GUI 手动起的实例会继承启动者 app 的判定（真机实测：同 bundle 两种起法读数不同）。',
+@@ -759,7 +870,7 @@ export function nextStepsText({
+     `   作业被 bootout（等授权期间常发生）后的恢复**不需要手敲 launchctl**：`,
+     `   node "${path.join(rootDir, 'installer', 'cli.js')}" --restore-launchd`,
+     `   （检测→bootstrap→hello 校验自报席位；勾完 TCC 框重跑即自动换进程复验）`,
+-    `4. entryName 核对：设置面板「Daemon 状态 → 主体」应与上面「${entryName}」一致；不一致说明连到了别的构建实例。`,
++    `4. entryName 核对：设置面板「后台服务」卡里的程序名应与上面「${entryName}」一致；不一致说明连到了别的构建实例。`,
+     '5. registry 发布形态（npx glasspane-mcp）挂 kernel Phase B（P4 §33.2 决策链），当前以本仓库产物为准。',
+     '',
+   ].join('\n')
+@@ -776,7 +887,38 @@ export function repoMissingText() {
+   ].join('\n')
+ }
+ 
+-/** 主安装流程；所有副作用步骤均记录真实执行结果，失败即抛错终止。 */
++/** 收尾判定 → 对外结论（纯函数）。
++ *  退出码是本 CLI 唯一**机器可读**的结论：install.sh 是 `exec node cli.js` 委托，
++ *  `curl | sh` 与按退出码办事的 agent 都只看到它，看不到屏幕上那句"安装未完成"。
++ *  所以 daemon 没实测应答 hello 就必须非零，否则半成品安装会被报成成功。
++ *  例外：本次安装本就不该留下 daemon（--no-daemon 且 --no-launchd）时，"没验到"
++ *  是用户的选择而不是故障，退出码保持 0（告警文案照给，nextStepsText 也照警告）。 */
++export function installOutcome({ verified = false, daemonExpected = true } = {}) {
++  const ok = Boolean(verified) || !daemonExpected
++  return { ok, exitCode: ok ? 0 : 1, verified: Boolean(verified), daemonExpected }
++}
++
++/** 未通过校验时的提示行（纯函数，可单测）。必须自带**用户真能执行**的补救命令，
++ *  并点明退出码非零——只说"安装未完成"的话，脚本调用方什么也拿不到。 */
++export function verificationFailureText({
++  arrived = false,
++  socketPath,
++  daemonLog,
++  cliPath,
++  exitCode = 1,
++} = {}) {
++  return [
++    arrived
++      ? `安装未完成：socket 在（${socketPath}），但 daemon 没有正确应答 hello——见 ${daemonLog}`
++      : `安装未完成：没有等到 daemon 在 ${socketPath} 应答 hello——见 ${daemonLog}`,
++    `本命令退出码 ${exitCode}：install.sh 与调用它的脚本/agent 按安装失败处理，先别接 MCP。`,
++    `补救（不需要手敲 launchctl）：node "${cliPath}" --restore-launchd`,
++    '修好后重跑安装器即可（它会覆盖式重建产物与 plist）。',
++  ].join('\n')
++}
++
++/** 主安装流程；所有副作用步骤均记录真实执行结果，失败即抛错终止。
++ *  返回值是收尾校验结论（`installOutcome`），入口守卫据此设退出码。 */
+ export async function install({ options = parseArgs([]).options, env = process.env } = {}) {
+   const explicitRoot = options.repoDir ? path.resolve(options.repoDir) : null
+   const envRoot = env.GLASSPANE_REPO ? path.resolve(env.GLASSPANE_REPO) : null
+@@ -802,6 +944,19 @@ export async function install({ options = parseArgs([]).options, env = process.e
+ 
+   printStep(`项目根目录: ${rootDir}`)
+ 
++  // 审计 A-8 的后半段：`~/.glasspane` 在全新机器上并不存在，而它同时是 socket、
++  // launchd plist 的 StandardOutPath/StandardErrorPath 与手动启动日志三者的父目录。
++  // 必须**在这里**建——路径刚定、plist 还没写、还没 bootstrap。默认就注册 launchd
++  // （options.launchd 默认 true），bootstrap 的 RunAtLoad 会先于安装器自己那次
++  // startDetached 把 daemon 拉起来，之后"socket 已可达即跳过手动启动"，所以靠
++  // startDetached 内部 mkdir 永远慢一步：首跑真正要进这个目录的 spawner 是 launchd。
++  // 只建目录，不改变任何文件的落点。
++  const logDir = ensureLogDir(daemonLog)
++  if (!logDir.ok) {
++    throw new Error(`${logDir.error}——plist 与产物均未写入，安装在此中止`)
++  }
++  printStep(`日志与 socket 目录就位：${logDir.dir}`)
++
+   if (!options.skipBuild) {
+     printStep('安装 npm 依赖（workspaces: kernel / mcp-shell / installer）……')
+     await run('npm', ['install'], { cwd: rootDir })
+@@ -857,6 +1012,9 @@ export async function install({ options = parseArgs([]).options, env = process.e
+ 
+   // 开机自启先于手工启动注册：bootstrap 触发 RunAtLoad 会立即拉起 daemon，
+   // 随后手工启动步骤发现 socket 已可达即跳过——避免两个实例抢 socket。
++  // 前置条件：daemonLog 的父目录（= socket 目录）已在上面 ensureLogDir 建好——
++  // 下面这份 plist 的 StandardOutPath/StandardErrorPath 就写在那个目录里，而
++  // RunAtLoad 让 launchd 成为第一个往那里写的 spawner（全新机器上目录原本不存在）。
+   if (options.launchd) {
+     const launchAgentsDir = path.join(process.env.HOME ?? '', ...LAUNCHD_DIR_NAME.split('/'))
+     const plistPath = path.join(launchAgentsDir, LAUNCHD_FILE_NAME)
+@@ -924,8 +1082,21 @@ export async function install({ options = parseArgs([]).options, env = process.e
+     } else {
+       const start = daemonStartCommand({ daemonLaunch, daemonApp: plan.daemonApp, socketPath })
+       printStep(`启动 glasspaned（${daemonLaunch.viaBundle ? 'bundle 形态，经 open 登记主进程' : '裸二进制形态'}，日志: ${daemonLog}）……`)
+-      const pid = startDetached(start.launchPath, start.args, daemonLog)
+-      printStep(`glasspaned 启动命令已发出，PID ${pid}`)
++      const started = await startDetached(start.launchPath, start.args, daemonLog)
++      if (!started.ok) {
++        printStep(paint(`glasspaned 启动命令失败：${started.error}`, 'red'))
++      } else if (started.exit) {
++        // 窗口内启动命令就已退出 0：经 open 时是"已提交给 LaunchServices"的正常
++        // 形态，裸二进制形态则意味着 daemon 自己秒退。两种情况都不能说"进程在跑"
++        // ——那只有下面收尾的 socket hello 校验才配说。
++        printStep(paint(
++          `glasspaned 启动命令已执行完毕并退出（码 ${started.exit.code}，PID ${started.pid}）；`
++          + '这不代表 daemon 在跑，存活与否以下面的 hello 校验为准',
++          'yellow',
++        ))
++      } else {
++        printStep(`glasspaned 启动命令已发出且观察窗口内未退出，PID ${started.pid}`)
++      }
+     }
+   }
+ 
+@@ -937,18 +1108,57 @@ export async function install({ options = parseArgs([]).options, env = process.e
+     }
+     const guiStart = guiStartCommand({ guiLaunch, settingsApp: plan.settingsApp })
+     printStep(`打开设置面板（${guiLaunch.viaBundle ? 'GlassPane.app，经 open 登记主进程' : '裸二进制'}，权限引导）……`)
+-    startDetached(guiStart.launchPath, guiStart.args, daemonLog)
+-    guiOpened = true
++    const gui = await startDetached(guiStart.launchPath, guiStart.args, daemonLog)
++    // "面板已打开"只能是实测结论。startDetached 现在会把 `open` 的非零退出（目标
++    // bundle 缺失、被 LaunchServices 拒绝）与窗口内被信号终止都判成 ok:false，
++    // 所以 gui.ok 的口径是"启动命令被受理且未报错退出"，不是"窗口已在屏幕上"
++    // （bundle 形态带 -g，本就不抢焦点）——文案里把这层边界写明，见 nextStepsText。
++    guiOpened = gui.ok
++    if (!gui.ok) {
++      printStep(paint(`设置面板没能打开：${gui.error}`, 'yellow'))
++    }
+   }
+ 
+-  printStep('安装完成。')
++  // 收尾校验：socket 到位 + 一次 hello 真握手。安装器此前无条件打印"安装完成。"，
++  // 而且**无论校没校验过都退出 0**——install.sh 是 exec 委托，`curl | sh` 和按退出
++  // 码办事的 agent 只看到 0，于是半成品安装被报成成功。现在结论同时进文案与退出码。
++  // 本轮是否**应该**留下一个在跑的 daemon：--no-daemon 但注册了 launchd 时，
++  // bootstrap 的 RunAtLoad 已经把它拉起来了，同样要等要验（旧代码只看 options.daemon，
++  // 于是这种组合下 timeoutMs=1ms，必然"没验到"）。
++  const daemonExpected = Boolean(options.daemon || options.launchd)
++  const arrived = await waitForSocket(socketPath, { timeoutMs: daemonExpected ? 12000 : 1 })
++  const hello = arrived ? await socketHello(socketPath) : null
++  const verified = Boolean(arrived && hello?.version)
++  const outcome = installOutcome({ verified, daemonExpected })
++  if (verified) {
++    printStep(`实测校验通过：daemon 在 ${socketPath} 应答 hello（version=${hello.version}${hello.pid ? `，pid=${hello.pid}` : ''}）`)
++    printStep(`安装完成（退出码 ${outcome.exitCode}）。`)
++  } else if (daemonExpected) {
++    for (const line of verificationFailureText({
++      arrived,
++      socketPath,
++      daemonLog,
++      cliPath: path.join(rootDir, 'installer', 'cli.js'),
++      exitCode: outcome.exitCode,
++    }).split('\n')) {
++      printStep(paint(line, 'red'))
++    }
++  } else {
++    printStep(paint(
++      `本次按要求没有起 daemon（--no-daemon 且 --no-launchd），未做 hello 校验，退出码 ${outcome.exitCode}；`
++      + '接 MCP 前先自行启动 daemon，否则客户端连不上。',
++      'yellow',
++    ))
++  }
+   process.stdout.write(`\n${nextStepsText({
+     rootDir,
+     socketPath,
+     guiOpened,
++    daemonVerified: verified,
+     daemon: daemonLaunch,
+     settingsApp: plan.settingsApp ?? undefined,
+   })}\n`)
++  return outcome
+ }
+ 
+ /** 入口守卫：直接用 node 运行本文件时才走安装流程（测试导入仅取函数）。 */
+@@ -986,8 +1196,11 @@ if (isMain) {
+   }
+ 
+   install({ options })
+-    .then(() => {
++    .then((outcome) => {
+       process.stdout.write('\n')
++      // 退出码 = 收尾校验结论。用 process.exitCode 而不是 process.exit()：让上面的
++      // 说明文本先冲干净（`curl | sh` 常接管道，截断会把"下一步怎么办"整段吃掉）。
++      process.exitCode = outcome.exitCode
+     })
+     .catch((installError) => {
+       process.stderr.write(paint(`\n安装失败：${installError.message}\n`, 'red'))
+diff --git a/installer/test/bundle-apps.test.mjs b/installer/test/bundle-apps.test.mjs
+index 45e424b9..24af5a67 100644
+--- a/installer/test/bundle-apps.test.mjs
++++ b/installer/test/bundle-apps.test.mjs
+@@ -21,14 +21,22 @@ import {
+   guiStartCommand,
+   installBundles,
+   nextStepsText,
++  startDetached,
++  ensureLogDir,
++  installOutcome,
++  verificationFailureText,
+   parseArgs,
+   launchdPlistString,
+   LAUNCHD_LABEL,
++  LAUNCH_SETTLE_MS,
+   APPS_DIR_NAME,
+   DAEMON_APP_NAME,
+   DAEMON_EXE_NAME,
+   PANEL_EXE_NAME,
+   SETTINGS_APP_NAME,
++  SOCKET_DIR_NAME,
++  SOCKET_FILE_NAME,
++  DAEMON_LOG_NAME,
+ } from '../cli.js'
+ 
+ // ---------------------------------------------------------------------------
+@@ -155,6 +163,7 @@ test('nextStepsText: bundle 形态与裸二进制形态的条目名各自如实'
+   })
+   assert.ok(bundled.includes('GlassPane Daemon'), 'bundle 形态应给出带图标的条目名')
+   assert.ok(bundled.includes('面板已打开'))
++  assert.ok(bundled.includes('未报错退出'), '"面板已打开"必须自带口径边界（观测到的是命令未报错，不是窗口在屏）')
+   assert.ok(bundled.includes('授权勾选必须人工'), '诚实边界：TCC 不程序化')
+   assert.ok(bundled.includes(plan.daemonExecutable), '给出 --permissions 验证命令的完整路径')
+   assert.ok(bundled.includes('--permissions'))
+@@ -311,3 +320,184 @@ test('launchdNeedsReregister：比对已加载 program，而非 plist 文本', (
+   assert.equal(launchdNeedsReregister({ alreadyLoaded: true, loadedProgram: null, desiredProgram: '/a' }), true,
+     '读不到定义一律重来（陈旧定义的真机形态：EX_CONFIG）')
+ })
++
++// ---------------------------------------------------------------------------
++// 安装收尾的诚实性：daemon 没实测应答就不许说"安装完成"，启动失败不许说 PID。
++// ---------------------------------------------------------------------------
++
++test('nextStepsText: daemon 未通过 hello 校验时先给失败告警与补救命令', () => {
++  const unverified = nextStepsText({
++    rootDir: '/repo',
++    socketPath: '/s.sock',
++    guiOpened: true,
++    daemonVerified: false,
++    daemon: { path: '/repo/glasspaned', viaBundle: true },
++  })
++  assert.ok(unverified.includes('未通过 hello 校验'), '未校验通过必须显式告警')
++  assert.ok(unverified.includes('--restore-launchd'), '告警必须带可执行的补救命令')
++  assert.ok(
++    unverified.includes('node "/repo/installer/cli.js" --restore-launchd'),
++    '补救命令必须是拼好的真实路径，印 "<仓库目录>" 占位符等于没给可执行的东西',
++  )
++
++  const verified = nextStepsText({
++    rootDir: '/repo',
++    socketPath: '/s.sock',
++    guiOpened: true,
++    daemonVerified: true,
++    daemon: { path: '/repo/glasspaned', viaBundle: true },
++  })
++  assert.ok(!verified.includes('未通过 hello 校验'), '校验通过时不该出现告警')
++})
++
++test('nextStepsText: 面板没打开时不谎称"面板已打开"', () => {
++  const text = nextStepsText({
++    rootDir: '/repo',
++    socketPath: '/s.sock',
++    guiOpened: false,
++    daemon: { path: '/repo/glasspaned', viaBundle: true },
++  })
++  assert.ok(!text.includes('面板已打开'))
++  assert.ok(text.includes('open "'), '给出手工打开面板的命令')
++})
++
++test('startDetached: 启动器不存在时报错，而不是打印 PID undefined', async () => {
++  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gp-detach-'))
++  const result = await startDetached(
++    path.join(dir, 'definitely-not-here'), [], path.join(dir, 'log.txt'),
++    { settleMs: 250 },
++  )
++  assert.equal(result.ok, false)
++  assert.equal(result.pid, null)
++  assert.ok(result.error && result.error.length > 0, '失败必须带原因')
++})
++
++test('startDetached: 日志目录不存在时先建目录再启动', async () => {
++  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gp-detach2-'))
++  const logPath = path.join(dir, 'nested', 'missing', 'daemon.log')
++  const result = await startDetached('/bin/sleep', ['0.2'], logPath, { settleMs: 250 })
++  assert.equal(result.ok, true, `应启动成功：${result.error ?? ''}`)
++  assert.ok(typeof result.pid === 'number')
++  assert.ok(fs.existsSync(logPath), '日志文件（含父目录）必须由安装器负责创建')
++})
++
++// ---------------------------------------------------------------------------
++// 审计轮 2 的三条：① 退出码必须反映收尾校验（install.sh exec 透传，agent 只读得到
++// 退出码）；② 观察窗口之后子进程已退出/被信号终止不许再报 ok:true；③ 全新机器的
++// ~/.glasspane 必须在写 plist 之前由安装器建好——launchd 的 RunAtLoad 才是第一个
++// 往那里写的 spawner。
++// ---------------------------------------------------------------------------
++
++test('installOutcome: daemon 未实测应答 hello → 退出码非零', () => {
++  const failed = installOutcome({ verified: false, daemonExpected: true })
++  assert.equal(failed.ok, false)
++  assert.equal(failed.exitCode, 1, '未通过校验不得退出 0——否则 install.sh 与调用方一起把半成品安装报成成功')
++  assert.equal(failed.verified, false)
++
++  const passed = installOutcome({ verified: true, daemonExpected: true })
++  assert.deepEqual({ ok: passed.ok, exitCode: passed.exitCode }, { ok: true, exitCode: 0 })
++})
++
++test('installOutcome: 本轮本就不该起 daemon（--no-daemon 且 --no-launchd）时不做失败判定', () => {
++  assert.equal(installOutcome({ verified: false, daemonExpected: false }).exitCode, 0,
++    '用户显式不要 daemon，"没验到"不是故障')
++  // --no-daemon 但保留默认 launchd 时，bootstrap 的 RunAtLoad 已经把 daemon 拉起来了：
++  // 这一格必须仍按"该有 daemon"算，否则未启动的 daemon 会被静默放走。
++  assert.equal(installOutcome({ verified: false, daemonExpected: true }).exitCode, 1)
++})
++
++test('verificationFailureText: 失败提示带退出码 + 真实路径的补救命令', () => {
++  const noSocket = verificationFailureText({
++    arrived: false,
++    socketPath: '/Users/dev/.glasspane/engine.sock',
++    daemonLog: '/Users/dev/.glasspane/installer-daemon.log',
++    cliPath: '/repo/installer/cli.js',
++    exitCode: 1,
++  })
++  assert.ok(noSocket.includes('安装未完成'), '先说结论')
++  assert.ok(noSocket.includes('退出码 1'), '必须点明退出码：脚本调用方只读得到这个')
++  assert.ok(noSocket.includes('node "/repo/installer/cli.js" --restore-launchd'),
++    '补救命令必须是拼好的真实路径，用户/agent 直接可执行')
++  assert.ok(noSocket.includes('/Users/dev/.glasspane/installer-daemon.log'), '必须指向日志')
++  assert.ok(noSocket.includes('engine.sock'), '必须指向没等到应答的 socket')
++
++  const badHello = verificationFailureText({
++    arrived: true, socketPath: '/s.sock', daemonLog: '/l.log', cliPath: '/c.js', exitCode: 1,
++  })
++  assert.ok(badHello.includes('socket 在'), 'socket 在但不应答是另一种故障，文案必须分开')
++  assert.ok(!badHello.includes('没有等到 daemon 在 /s.sock'), '两种故障不得混成一句')
++})
++
++test('ensureLogDir: 全新机器的 ~/.glasspane 可一次递归建立（落点不变，幂等）', () => {
++  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gp-logdir-'))
++  const home = path.join(root, 'home')
++  const logPath = path.join(home, SOCKET_DIR_NAME, DAEMON_LOG_NAME)
++  assert.equal(fs.existsSync(path.join(home, SOCKET_DIR_NAME)), false, '前置：目录原本不存在')
++
++  const first = ensureLogDir(logPath)
++  assert.equal(first.ok, true, first.error ?? '')
++  assert.equal(first.dir, path.join(home, SOCKET_DIR_NAME))
++  assert.ok(fs.existsSync(first.dir), 'launchd StandardOutPath 的目录必须已就位')
++  const again = ensureLogDir(logPath)
++  assert.equal(again.ok, true, '幂等：重跑安装不报错')
++  assert.equal(
++    path.dirname(path.join(home, SOCKET_DIR_NAME, SOCKET_FILE_NAME)),
++    first.dir,
++    'socket 与日志同父目录：这一次 mkdir 同时覆盖两个落点',
++  )
++  fs.rmSync(root, { recursive: true, force: true })
++})
++
++test('ensureLogDir: 建不出来时返回原因，让 install() 在写 plist 之前就中止', () => {
++  const failed = ensureLogDir('/Users/dev/.glasspane/installer-daemon.log', {
++    mkdir: () => { throw new Error('EACCES: permission denied') },
++  })
++  assert.equal(failed.ok, false)
++  assert.equal(failed.dir, '/Users/dev/.glasspane')
++  assert.ok(failed.error.includes('EACCES'), '失败必须带真实原因，供 install() 抛错')
++  assert.ok(failed.error.includes('/Users/dev/.glasspane'), '原因必须点出是哪个目录')
++})
++
++test('startDetached: 窗口内非零退出/被信号终止 → ok:false，不再带着作废 PID 报成功', async () => {
++  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gp-lateexit-'))
++  const logPath = path.join(dir, 'daemon.log')
++
++  const exited = await startDetached('/bin/sh', ['-c', 'exit 7'], logPath, { settleMs: 400 })
++  assert.equal(exited.ok, false, `秒退的子进程不得报成功：${exited.error ?? ''}`)
++  assert.equal(exited.pid, null, 'ok:false 一律不回 PID（那是个已经作废的数字）')
++  assert.deepEqual(exited.exit, { code: 7, signal: null }, '观察到的退出状态要如实回传')
++  assert.ok(exited.error.includes('7'), '原因必须带上真实退出码')
++  assert.ok(exited.error.includes('有界观察'), '必须说明这是有界观察而非存活证明')
++
++  const signalled = await startDetached('/bin/sh', ['-c', 'kill -TERM $$'], logPath, { settleMs: 400 })
++  assert.equal(signalled.ok, false, '被 SIGTERM 打掉的子进程同样不是成功')
++  assert.equal(signalled.pid, null)
++  assert.ok(signalled.exit, '必须观察到"命令已经退出"这个事实')
++  assert.ok(
++    signalled.exit.signal === 'SIGTERM'
++      || (signalled.exit.code !== null && signalled.exit.code !== 0),
++    `退出原因必须是信号或非零码，实测到的是 ${JSON.stringify(signalled.exit)}`,
++  )
++
++  fs.rmSync(dir, { recursive: true, force: true })
++})
++
++test('startDetached: 窗口内 0 退出算命令被受理（`open` 的正常形态），窗口外不作存活结论', async () => {
++  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gp-exit0-'))
++  const logPath = path.join(dir, 'daemon.log')
++
++  // /usr/bin/open 提交给 LaunchServices 后就是 0 退出；把它判成失败属于过度修复，
++  // 但调用方必须能从 `exit` 读到"命令已退出"这个事实（install() 据此改口）。
++  const clean = await startDetached('/bin/sh', ['-c', 'exit 0'], logPath, { settleMs: 400 })
++  assert.equal(clean.ok, true, clean.error ?? '')
++  assert.deepEqual(clean.exit, { code: 0, signal: null })
++
++  const alive = await startDetached('/bin/sleep', ['1'], logPath, { settleMs: 150 })
++  assert.equal(alive.ok, true, alive.error ?? '')
++  assert.equal(alive.exit, null, '窗口结束时仍在跑：exit 只能是"未观察到退出"')
++  assert.ok(Number.isInteger(alive.pid) && alive.pid > 0)
++
++  assert.ok(LAUNCH_SETTLE_MS >= 400,
++    '窗口要给足，否则 `/usr/bin/open` 的非零退出（目标缺失）根本没机会被观察到')
++  fs.rmSync(dir, { recursive: true, force: true })
++})
+diff --git "a/specs/GlassPane_P1_\345\256\236\346\226\275\350\247\204\346\240\274_v1.2_GUI\350\256\276\347\275\256\351\235\242\346\235\277.md" "b/specs/GlassPane_P1_\345\256\236\346\226\275\350\247\204\346\240\274_v1.2_GUI\350\256\276\347\275\256\351\235\242\346\235\277.md"
+index fc7bc3d4..e31c3080 100644
+--- "a/specs/GlassPane_P1_\345\256\236\346\226\275\350\247\204\346\240\274_v1.2_GUI\350\256\276\347\275\256\351\235\242\346\235\277.md"
++++ "b/specs/GlassPane_P1_\345\256\236\346\226\275\350\247\204\346\240\274_v1.2_GUI\350\256\276\347\275\256\351\235\242\346\235\277.md"
+@@ -463,3 +463,54 @@ mcp-shell 提交就在）：unref 的定时器不维持事件循环，当"等一
+ | P1-S20 | 面板文案面向用户 | UI 字符串不写规格编号、不写实现自辩；可操作控件带稳定 identifier 以便自动化定位 | ✓ 2026-09-20（`gp-guide-*`/`gp-verify-*`/`gp-restart-daemon`/`gp-refresh`；测试断言不含 §） |
+ | P1-S14 | 错误 remedy 可执行 | `assert_element` 缺信号上下文时仍回 `GP_E_NO_OPERATION`（码表与 P0 §3.3 语义不动），但 remedy 改为可执行的 "run act first"，消除自指循环 | ✓ 2026-09-20（走 `GPError` 的 per-instance remedy 通道） |
+ | P1-S21 | 请求超时必然交付 | `EngineJsonRpcClient.call` 的超时定时器不得 `unref()`；回归在**裸子进程**里跑（除该 Promise 外无 handle）：缺陷态 exit 13/无输出，修后 exit 0 + `REJECTED GP_E_ENGINE_UNREACHABLE` | ✓ 2026-09-21（CI 第二次真跑暴露；`mcp-shell/test/fixtures/timeout-loop.mjs`，本地 mcp-shell 71 用例全绿） |
++
++---
++
++## 12. 面板控制台化（v1.2 追加，2026-09-22）
++
++### 12.1 为什么扩
++
++§6.2 把面板定义为"权限 onboarding 一页"，这在 P1 批三时是完整的：那时 evidence 仅内存态、没有项目注册表、没有审批台账。到 2026-09-22，磁盘上已实测存在 **561 条证据档案**（`~/.glasspane/evidence/`）、**68 条项目注册项**（`projects.json`）、**38 条审批签名链记录**（`approvals.json`），全部只有 daemon CLI 读得到，**没有任何人类界面**。"让开发者回到桌面就能审计"（综述 §5.14 / PRD US-10）在 GUI 面上是缺的。
++
++### 12.2 结构与不变量
++
++| 面 | 内容 | 不变量 |
++|---|---|---|
++| 导航 | `NavigationSplitView`：首次使用（权限，默认落点）／日常审计（证据档案 · 项目 · 审批台账）；侧栏底部常驻 daemon 存活点 | 默认落点恒为权限页，**§10/§11 的全部既有断言不得回退**（P1-C6 冒烟逐条复跑） |
++| 窗口标题 | 只在根设一次 `GlassPane 设置` | 各页**不得**再设 `navigationTitle`——实测会把窗口标题顶成页名，P1-C6 `FAIL window title missing`；页名改由页内 `PageTitleView` 表达 |
++| 页签可驱动性 | 侧栏条目是显式 `Button`（非 `List(selection:)` 行） | SwiftUI 侧栏行在 AX 树里是 **AXStaticText**，`act` 按标识选不中也不能按动 → 页签必须 `gp-nav-<section>` 可 `act`（实测三条 `actConfirmed=true`） |
++| 数据面 | `GlassPaneEngine/LocalArchive.swift`：档案扫描、摘要折算、筛选、测试残留判据、台账校验，全部纯函数 + 目录/读文件可注入 | 面板壳仍不做逻辑单测（§9.3）；**读侧逻辑一律下沉到 engine 库并在 CI 单测**（`LocalArchiveTests` 15 用例） |
++| 协议面 | 只读已落盘文件 | **§6.5 冻结面不变**：不新增 socket 方法、不新增 MCP 工具、不碰 evidence/decision-log/recipe schema |
++| 写入面 | 面板不写 `projects.json`；清理/删除只经 daemon 一次性 CLI（`--project-prune` / `--project-remove`），随后提示"重启后台服务才生效" | 运行中的 daemon 内存持有一份注册表，面板直接覆写会被它下一次写盘**静默冲掉**——静默失效正是 §11.8 复盘的那类缺陷 |
++| 诚实呈现 | 目录缺失 / 目录为空 / 有文件解不开 三者分开；未测量通道（无屏幕录制时的像素）保持 nil 并写"未测量"；`daemon:auto` 记录显式标为"后台服务自批"并计数 | 与 README"拿不到数据就显示未验证，永远不会为了好看而点亮"同源 |
++
++### 12.3 测试残留判据（双条件，宁漏勿误）
++
++`bundleId == com.example.app` **且** `evidenceStoragePath` 落在系统临时目录（`NSTemporaryDirectory()` 及其 symlink 解析形、`/tmp/`、`/private/tmp/`）。实测命中当前全部 68 条；真项目即使误配同名 bundleId，只要证据不在临时目录就不会被自动清。删除前必须先 `--dry-run` 出清单、在面板确认表里逐条可见。
++
++### 12.3.1 两条 CLI 的输出契约（2026-09-23 与代码对齐后补）
++
++判据只有一份（`LocalArchive.isTestResidue`）：面板的预览表与 `--project-prune --dry-run` 用的是同一个函数，不存在两处各写一遍"什么算残留"。
++
++| 命令 | 字段 | 退出码 |
++|---|---|---|
++| `--project-prune [--dry-run]` | `dryRun` `total`（修剪前条数）`matched`（命中）`pruned`（**真正落盘**条数）`prunedProjectIds` `failed` + `failures[]`（逐条原因）`remaining`（修剪后条数）`loadFailed` `requiresDaemonRestart` `projects[]`（命中明细） | 命中 5 条只删掉 3 条即为 **1**；`loadFailed` 为 1；其余为 0 |
++| `--project-remove <id> [--dry-run]` | 实删：`removed` `projectId` `remaining` `requiresDaemonRestart`；`--dry-run`：`dryRun` `wouldRemove` `found` `remaining` `loadFailed` | 未知 id → 3；拒绝覆写损坏表 → 1；成功 → 0 |
++
++`pruned` 取的是"写成功并有读回校验"的条数，不是命中条数——一次把 `pruned` 写成 `matched` 的修剪，等于在用户问"删了多少"时撒谎。`--dry-run` 对两条命令都成立：带它却不预览、直接真删，是面板"先看清单再动手"承诺的反面。
++
++### 12.3.2 注册表写入的安全边界（同批补，与 A-1 事故同源）
++
++* `ProjectRegistry(filePath:)` / `EvidenceStore(directory:)` **没有缺省路径**；活路径（`~/.glasspane/…`）只有 `live()` 一个入口，且只允许 `glasspaned` 引用。`EngineCore` 不再在缺省时自建活注册表。
++* 读不回的 `projects.json` 一律**拒绝覆写**（`loadFailed` 锁不做自动解锁：自动重读会丢掉本次写入，照旧覆写会丢掉文件里的真条目，两个方向都是无声丢数据）。错误文案给出可执行补救（修文件 + `--restore-launchd` 或面板重启），不指向不存在的解锁接口。
++* 每次写入 = 先写临时件 → 原子替换 → 清掉 `replaceItemAt` 留下的备份件 → **读回比对字节**；任何一步失败即抛错，且内存表保持不变（写失败不留幻影条目）。
++* 没有注入档案的核心**拒绝**执行删档（`pruneEvidence`），不再回落到 `~/.glasspane/evidence/`——那是一条从单测就能不可逆清掉用户证据档案的路径。
++* 以上四条各有一个回归用例，另有一道源码扫描闸（`ProjectRegistryIsolationTests`）：测试里出现活路径字样、或生产代码里活路径引用超出 daemon 入口，即红。
++
++### 12.4 验收项
++
++| 编号 | 验收项 | 通过标准 | 状态 |
++|---|---|---|---|
++| P1-S22 | 控制台四页可用且旧断言不回退 | `.c6_smoke.py` 全绿（四卡 identifier + 跳转 AXButton + ≥12 AXStaticText + 折叠三角 + 窗口标题）；三张新页签 `act` by identifier 全部 `actConfirmed=true` | ✓ 2026-09-22 真机（隔离 socket `/tmp/gp_c6.sock`，未碰现网 daemon） |
++| P1-S23 | 档案读侧逻辑可 CI 测 | `LocalArchiveTests`：缺目录≠空档案、解不开的文件按名列出、排序稳定、未测通道保持 nil、残留判据双条件、台账损坏不读成"空但健康" | ✓ 2026-09-22（`swift test` 390 通过 0 失败，基线 374） |
++| P1-S24 | 面板文案不出现重复前缀与错位指代 | "缺少时："由视图单侧负责（`PermissionDescriptor` 归一）；安装器使用说明里的 UI 指代随改名同步 | ✓ 2026-09-22 |
