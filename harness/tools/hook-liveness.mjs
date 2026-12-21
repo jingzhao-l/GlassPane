@@ -248,7 +248,36 @@ function findFireSites(files, name) {
   return sites
 }
 
-function observe(pin, { expectTag = true } = {}) {
+/**
+ * Is this checkout a real upstream `opencode` tree at all — regardless of whether it still has the
+ * pinned plugin floor? Read from the ROOT `package.json`, which every upstream major keeps (the
+ * monorepo root; `packages/opencode/` was itself removed in v2.x, so it cannot be the marker).
+ *
+ * WHY THIS EXISTS. `--probe` asks "would upgrading to this NEW tag break us?". Upstream v2.x
+ * removed the pinned floor `packages/plugin/src/index.ts` wholesale (measured 2026-12-15 against
+ * the real v2.5.1 tag: root `package.json` name=`opencode` v2.5.1, but `packages/plugin/src/index.ts`
+ * and `packages/opencode/package.json` both answer 404). The probe used to treat that missing file
+ * as `missing <path>` → exit 2 ("the checkout is absent or unreadable"), which is a DIFFERENT claim
+ * from "upstream removed the plugin floor": exit 2 says "I could not measure", exit 1 says "I
+ * measured, and the answer is freeze the upgrade". A checkout that is unmistakably an `opencode`
+ * tree but no longer carries the floor is the strongest possible drift signal, and reporting it as
+ * "unmeasurable" is the false attribution this tool exists to prevent — it also lets the lane go
+ * read as "network hiccup, retry later" for what is a frozen-upgrade verdict.
+ *
+ * A tree with NO recognizable root `package.json` is still exit 2: that is a bad checkout path, not
+ * evidence about upstream. So the two answers stay separate in both directions.
+ */
+function isRecognizableUpstreamTree(checkout) {
+  const rootManifest = path.join(checkout, "package.json")
+  if (!existsSync(rootManifest)) return false
+  try {
+    return JSON.parse(readFileSync(rootManifest, "utf8")).name === "opencode"
+  } catch {
+    return false
+  }
+}
+
+function observe(pin, { expectTag = true, mode = "check" } = {}) {
   // HARNESS_UPSTREAM_CHECKOUT lets CI point the tool at a freshly fetched tag
   // without rewriting the pinned coordinates in the repository. A relative
   // pin.checkout resolves against the repo root, so the same coordinates work
@@ -279,7 +308,20 @@ function observe(pin, { expectTag = true } = {}) {
     if (dirt) fail(2, `reference clone at ${checkout} is not clean (first entries: ${dirt.split("\n").slice(0, 3).join(" | ")}) — a drift read off edited bytes would be blamed on upstream, so this lane refuses to measure`)
   }
   const hooksFile = path.join(checkout, pin.hooksFile)
-  if (!existsSync(hooksFile)) fail(2, `missing ${hooksFile}`)
+  if (!existsSync(hooksFile)) {
+    // In `--probe`, a recognizable upstream tree that no longer carries the pinned floor is the
+    // drift verdict itself (freeze the upgrade), not "cannot measure": the question was answered
+    // and the answer is "upstream removed it". Every other mode keeps exit 2 — there the checkout
+    // is supposed to BE the pinned one, and a missing floor means the path is wrong, not that
+    // upstream changed (see `isRecognizableUpstreamTree`).
+    if (mode === "probe" && isRecognizableUpstreamTree(checkout)) {
+      fail(
+        1,
+        `${pin.repo} at ${checkout} (version ${version ?? "unread"}) no longer carries the pinned plugin floor ${pin.hooksFile} — upstream removed the extension-point file this product binds ${Object.keys(BOUND_HOOKS).join(" and ")} to. 上游换了插件地板：冻结升级，不要在本仓打补丁绕过。`,
+      )
+    }
+    fail(2, `missing ${hooksFile}`)
+  }
   const files = []
   for (const dir of pin.scanDirs) files.push(...walk(path.join(checkout, dir)))
   files.root = checkout
@@ -317,7 +359,7 @@ const pin = readPin()
 // --probe never writes: it compares a checkout (HARNESS_UPSTREAM_CHECKOUT) against
 // the golden and answers exactly one question — "would upgrading break us?"
 const mode = args.has("--record") ? "record" : args.has("--probe") ? "probe" : args.has("--offline") ? "offline" : "check"
-const result = mode === "offline" ? null : observe(pin, { expectTag: mode !== "probe" })
+const result = mode === "offline" ? null : observe(pin, { expectTag: mode !== "probe", mode })
 const observed = result && result.hooks
 
 /**

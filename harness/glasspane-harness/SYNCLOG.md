@@ -2,6 +2,57 @@
 
 一次同步一条，倒序。每条必须给出：**改动面数字**（`fork-diff` 输出）、**跑了哪些闸、结果如何**、**没跑的部分照实写没跑**。
 
+## 2026-12-21 · 纯审查轮 + 一处尺子层修复（不取号）—— `hook-liveness --probe` 把"上游删掉插件地板"误诊成"测不了"
+
+### 〇、本轮性质与号是怎么花的
+
+本轮两路（正确性 + 安全/供应链）只读审查 + 全部门禁复跑。审出 **1 条真缺陷**，全部修复并配固定点测试，**不取号**：缺陷住在**父仓尺子层** `harness/tools/hook-liveness.mjs`（`--probe` 的判定分支），不在发布子树 `harness/glasspane-harness/` 内——`release-artifact --check` 仍绿（split main tree == trunk 子树，仅 SYNCLOG 台账落后属 `△` 容忍），产品树一字未动，`v0.15.27` 三格已齐（见 12-12 条目）。取号只会烧一个号而发布物不变。
+
+### 一、这条缺陷（12-13 主仓 07:30 线诊断、本轮归属本线修掉）
+
+**现象**：`ci.yml` 的 `Harness contract (upstream opencode)` 作业自 12-12 红——`hook-liveness vs upstream (latest)` 的「Probe a newer upstream release」步骤 exit 2。
+
+**根因（实测到 v2.5.1 真树，不推测）**：pin = `v1.18.32`，上游最新 = **`v2.5.1`**（major 跃迁）。v2.x 删掉了我们钉住的插件地板 `packages/plugin/src/index.ts`（实测 2026-12-15：`raw.githubusercontent.com/anomalyco/opencode/v2.5.1/packages/plugin/src/index.ts` → **404**；`packages/opencode/package.json` → **404**；而根 `package.json` name=`opencode` version=`2.5.1` 仍在，`workspaces:true`）。`hook-liveness.mjs` 的 `observe()` 在 `!existsSync(hooksFile)` 时一律 `fail(2, "missing …")`——于是**一个"上游删了地板、应当冻结升级"的漂移判决（exit 1）被误报成"检出缺失/不可读、测不了"（exit 2）**。这两种结论必须分开：exit 2 读起来是"网络抖动、稍后重试"，而 exit 1 才是"上游换了插件地板，冻结升级、不要在本仓打补丁绕过"（综述 R34）。12-13 主仓线（无权改 `harness/`）已逐字诊断并把归属交到本线。
+
+**修法**（`harness/tools/hook-liveness.mjs`）：新增 `isRecognizableUpstreamTree(checkout)`——读**根** `package.json`，name==`opencode` 即"这是一棵真上游树"（不能用 `packages/opencode/package.json` 作标记，v2.x 把它也删了）。`observe()` 在 `--probe` 模式下、且检出是"可识别的上游树但不再带钉住地板"时，改 `fail(1, "上游换了插件地板：冻结升级…")`；其余所有模式（`--check`/`--record`/`--offline` 对钉住检出）与"无可识别根的非树目录"仍 `fail(2)`——两个方向都分开。
+
+**固定点测试**（`harness/tools/rulers-selftest.mjs` 第 22 条控制）：造两棵 scratch 树——(A) 可识别 v2.x 树（根 `package.json` name=opencode、无地板）必须 exit **1** 且具名"上游换了插件地板"、不得再出现 `missing `；(B) 无可识别根的裸目录必须仍 exit **2**、报 `missing`。反向控制：把修复退回原 `fail(2, "missing")` 会让 (A) 那半变红（exit 2 ≠ 期望 1）。`rulers-selftest` 36 ok / 1 miss——那 1 miss 是本批自己的 `git status` 脏（battery 的 closure 自查，提交后归零），case 22 本身 `ok`。
+
+### 二、改动面数字（fork-diff 输出，未变）
+
+`4625/6775 byte-identical / 299 edited / 143 added / 1708 deleted` —— 与 0.15.21/0.15.23/0.15.24/0.15.26/0.15.27 逐字一致，**零形状漂移**（本轮只动 `harness/tools/`，不在 fork-diff 的子树里，故四桶不动、无需 `--record`）。
+
+### 三、闸读数（2026-12-21 上实测）
+
+| 闸 | 数字 | 判据 |
+| --- | --- | --- |
+| fork-diff | 4625/6775 identical / 299 edited / 143 added / 1708 deleted，`--check` 绿 | 四桶不变 |
+| tool-surface | 面 A 21.23% / 面 B 23.76%（均在 10% 文档限外，crossing check 已花掉，仅 LOC 棘轮守；本轮零 fork 源码新增，棘轮不移动） | 无增长 |
+| surface-semantics | 0 hit / 23 文件，正控 3/3 触发 | 绿 |
+| brand-surface | 血缘 9716（baseline 9716）/ 3358 文件，正控 8/8 触发 | 无漂移 |
+| product-surface | 6644 agreement / 0 problem @0.15.27 | 绿 |
+| hook-liveness | `--check` 21 hooks vs v1.18.32 no drift / bound 2/2；`--offline` 绿；`--probe` 对钉住克隆绿、对 v2.x 树 **exit 1（本轮修好）** | 绿 |
+| kernel-pin | iterate-kernel@0.1.24 = published latest，26 契约文件 sha + 锁完整性同号 | 绿 |
+| kernel-conformance | 16 fixture / 1 impl / golden 全对 | 绿 |
+| release-artifact | split main tree == trunk 子树 4cf543b8；v0.15.27 仅 SYNCLOG 落后（`△` 容忍） | 绿 |
+| check-workflows | `--self-test` 48 case（28 变异须逮 / 20 合法须沉默）、5 workflow clean | 绿 |
+| check-doc-links | 32 文档 / 275 内链 / 46 外链，无死链无失效锚点 | 绿 |
+| rulers-selftest | 36 ok / 1 miss（唯一 miss 是本批自身脏树，提交后归零） | 绿（含新 case 22） |
+| probe-lane-selftest | 三退出码可分、未观测为红 | 绿 |
+| 包测试 | opencode 216 pass / 0 fail；tui 37 pass / 0 fail | 绿 |
+| 包 typecheck | opencode / tui / sdk-js / plugin 全 exit 0 | 绿 |
+| publish --dry-run | glasspane-harness@0.15.27 packs cleanly | 绿 |
+
+### 四、诚实边界（未观测）
+
+`gp_*` 工具面需 `glasspaned` 在跑的 daemon 席位——本机未起 daemon，**未观测**，不声称通过。真模型轮次、真 TUI 观感：**未观测**（物理边界）。真上游 `v2.5.1` 漂移已用 GitHub 原始文件 HTTP 码实测（见一节），不是推测；但本轮**不**决定是否跟进 v2.x 升级（那是产品边界 + 整轮迁移，属独立决策，本轮只修探针的误报）。
+
+### 五、本轮决定（依据 → 回滚）
+
+1. **不取号** —— 依据：缺陷在父仓尺子层 `harness/tools/`，不在发布子树，`release-artifact --check` 仍绿、产品树未动、`v0.15.27` 三格已齐。回滚：无（未改版本线）。
+2. **`--probe` 漂移判决从 exit 2 改为 exit 1（仅"可识别上游树 + 无地板"这一种情况）** —— 依据：exit 2 是"测不了"、exit 1 是"上游坏、冻结"，二者是不同结论（综述 R34）；12-13 线已交办。回滚：`git revert <本提交>`。
+
+
 ## 2026-12-12 · patch 0.15.27 —— 收口 kernel 0.1.24 追平的发布形态缺口（release-artifact 红 → 取新号发布）
 
 ### 〇、本轮性质与号是怎么花的

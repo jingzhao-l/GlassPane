@@ -741,6 +741,49 @@ mustGoRed(
   }
 }
 
+// 22. hook-liveness --probe: a recognizable upstream tree that no longer carries the pinned plugin
+// floor is DRIFT (exit 1, "freeze the upgrade"), not "cannot measure" (exit 2). Measured 2026-12-15
+// against the real v2.5.1 tag: root package.json name=opencode, but packages/plugin/src/index.ts and
+// packages/opencode/package.json both answer 404. Before the fix the probe reported that removed file
+// as `missing <path>` → exit 2, which reads as "network hiccup, retry later" for a frozen-upgrade
+// verdict. The control builds a scratch v2.x-shaped tree (recognizable root, no floor) and a bare dir
+// (no recognizable root) and requires the two DIFFERENT answers — a fix that collapsed them would be
+// as wrong as the defect. The bare-dir case is the counter-control: it must still be exit 2.
+{
+  const scratch = mkdtempSync(path.join(os.tmpdir(), "hook-liveness-probe-"))
+  const runProbe = (env) => {
+    try {
+      return { rc: 0, text: execFileSync(process.execPath, ["harness/tools/hook-liveness.mjs", "--probe"], { cwd: repoRoot, encoding: "utf8", env: { ...process.env, ...env } }) }
+    } catch (e) {
+      return { rc: e.status ?? 1, text: `${e.stdout ?? ""}${e.stderr ?? ""}` }
+    }
+  }
+  try {
+    // Recognizable upstream tree (root package.json name=opencode) whose pinned floor is gone.
+    const v2 = path.join(scratch, "v2x")
+    mkdirSync(path.join(v2, "packages", "cli"), { recursive: true })
+    writeFileSync(path.join(v2, "package.json"), JSON.stringify({ name: "opencode", version: "2.5.1" }))
+    writeFileSync(path.join(v2, "packages", "cli", "package.json"), JSON.stringify({ name: "@opencode-ai/cli", version: "2.5.1" }))
+    const drift = runProbe({ HARNESS_UPSTREAM_CHECKOUT: v2 })
+    const started = failures.length
+    if (drift.rc !== 1) bad(`22: a v2.x tree with the pinned floor removed exited ${drift.rc}, expected 1 (drift, not unmeasurable)\n${drift.text.slice(0, 500)}`)
+    if (!drift.text.includes("上游换了插件地板")) bad(`22: the drift verdict did not name 上游换了插件地板 — an exit 1 that does not name the freeze reason is not a control\n${drift.text.slice(0, 500)}`)
+    if (drift.text.includes("missing ")) bad(`22: the probe still said "missing <path>" for a removed floor, so it is still misdiagnosing drift as an unreadable checkout`)
+
+    // Bare dir with NO recognizable root: still exit 2 ("cannot measure"), unchanged.
+    const bare = path.join(scratch, "bare")
+    mkdirSync(bare, { recursive: true })
+    const cannot = runProbe({ HARNESS_UPSTREAM_CHECKOUT: bare })
+    if (cannot.rc !== 2) bad(`22: a bare dir with no recognizable root exited ${cannot.rc}, expected 2 (cannot measure)\n${cannot.text.slice(0, 500)}`)
+    if (!cannot.text.includes("missing ")) bad(`22: the bare-dir case did not report a missing checkout\n${cannot.text.slice(0, 500)}`)
+
+    if (failures.length === started) ok("22: a removed pinned floor in a recognizable tree is drift (exit 1, named), a bare dir is still unmeasurable (exit 2)")
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+    if (existsSync(scratch)) bad(`22: the probe control's scratch tree was not removed (${scratch})`)
+  }
+}
+
 if (git("status", "--porcelain").split("\n").filter((l) => l && !l.startsWith("??")).length > 0) {
   bad("closure: the battery left tracked files modified in the worktree:\n" + git("status", "--porcelain"))
 } else ok("closure: no tracked file left modified")
