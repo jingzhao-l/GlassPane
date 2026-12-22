@@ -110,16 +110,36 @@ function countEvidenceCompare(text) {
   return count
 }
 
-/** Verdict literals, judged by their *subject*: `x.status !== "failed"` is bookkeeping, `ok ? "pass" : "fail"` is synthesis. */
+/**
+ * Verdict literals, judged by their *subject*: `x.status !== "failed"` is bookkeeping, `ok ? "pass" : "fail"` is synthesis.
+ *
+ * Two literal shapes are counted, and the count is the number of verdict literals chosen:
+ *  - a full ternary `cond ? "<verdict>" : "<verdict>"` is **both** arms — 2. Counting only the
+ *    `?` arm (the earlier regex) let a surface grow a false-arm verdict on every ternary while the
+ *    recorded count moved by at most one per ternary: `ok ? "passed" : "failed"` scored 1, so the
+ *    `: "failed"` half was invisible to the very meter built to catch it. Matching the whole
+ *    `? … : …` as one unit also keeps the object-literal `: "failed"` (a discriminated-union member
+ *    like `{ kind: "failed"; error }`) OUT — that `:` is not a ternary's, and a bare `:\s*` prefix
+ *    (the naive widening) false-counted four such property `:`s in mcp-shell today;
+ *  - an equality test `=== "<verdict>"` / `!== "<verdict>"` is one chosen literal — 1.
+ * The subject-exclusion is applied at the `?`/operator position so `status ? … : …` stays bookkeeping.
+ */
 function countVerdictSynthesis(code) {
-  const re = /(?:\?\s*|===?\s*|!==?\s*)(["'`])([Pp][Aa][Ss][Ss](?:[Ee][Dd])?|[Ff][Aa][Ii][Ll](?:[Ee][Dd])?)\1/g
+  const isBookkeeping = (before) => {
+    const subject = (before.match(/([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*$/)?.[1] ?? "").replace(/\s+/g, "")
+    return subject === "status" || subject === "state" || subject.endsWith(".status") || subject.endsWith(".state")
+  }
   let count = 0
   let match
-  while ((match = re.exec(code)) !== null) {
-    const before = code.slice(0, match.index)
-    const subject = (before.match(/([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*$/)?.[1] ?? "").replace(/\s+/g, "")
-    if (subject === "status" || subject === "state" || subject.endsWith(".status") || subject.endsWith(".state")) continue
-    count++
+  const ternary = /\?\s*(["'`])([Pp][Aa][Ss][Ss](?:[Ee][Dd])?|[Ff][Aa][Ii][Ll](?:[Ee][Dd])?)\1\s*:\s*(["'`])([Pp][Aa][Ss][Ss](?:[Ee][Dd])?|[Ff][Aa][Ii][Ll](?:[Ee][Dd])?)\3/g
+  while ((match = ternary.exec(code)) !== null) {
+    if (isBookkeeping(code.slice(0, match.index))) continue
+    count += 2
+  }
+  const equality = /(?:===?\s*|!==?\s*)(["'`])([Pp][Aa][Ss][Ss](?:[Ee][Dd])?|[Ff][Aa][Ii][Ll](?:[Ee][Dd])?)\1/g
+  while ((match = equality.exec(code)) !== null) {
+    if (isBookkeeping(code.slice(0, match.index))) continue
+    count += 1
   }
   return count
 }
@@ -189,7 +209,15 @@ const surfaces = {
  */
 const CONTROLS = [
   { id: "threshold-comparison", judgement: "const ready = coverageRatio > 0.9" },
-  { id: "verdict-synthesis", judgement: 'const label = ok ? "passed" : "failed"' },
+  {
+    id: "verdict-synthesis",
+    judgement: 'const label = ok ? "passed" : "failed"',
+    // EXACTLY 2, not merely ≥1: the ternary picks a verdict from BOTH arms, so a regex that
+    // scores only the `?` arm (the earlier defect) reads 1 here and this control goes red — the
+    // fixed point for "the false arm of a ternary is a verdict too". A neutered-to-0 predicate
+    // still trips the `fired === 0` check above; this pins the count the rule must produce.
+    exact: 2,
+  },
   {
     id: "evidence-field-compare",
     // Both operand orders, pinned as two controls: the field-on-left form that used to be the
@@ -229,6 +257,14 @@ function assertRulesCanFire() {
         die(
           2,
           `positive control: rule "${rule.id}" does not fire on ${JSON.stringify(sample)} — a rule that cannot go red cannot clear anything`,
+        )
+      // An exact-count control pins HOW MANY the rule must count, not merely that it fired once.
+      // It is how a rule that silently ignores half its targets (the false arm of a ternary) is
+      // caught: `ok ? "passed" : "failed"` must count 2, so a `?`-arm-only regex reads 1 and dies.
+      if (control.exact !== undefined && fired !== control.exact)
+        die(
+          2,
+          `positive control: rule "${rule.id}" counted ${fired} on ${JSON.stringify(sample)}, expected exactly ${control.exact} — a rule that under-counts its own sample is the defect this control exists to catch`,
         )
     }
     // The control must ALSO survive the anti-control: the same sample wrapped in a comment must NOT

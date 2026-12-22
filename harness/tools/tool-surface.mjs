@@ -881,3 +881,16 @@ if (red > 0) {
   process.exit(1)
 }
 console.log("tool-surface: no growth past the recorded baseline")
+// The ratchet verdict is "no growth", which is true even when a surface sits over the documented
+// limit — and a reader who stops at this line would take exit 0 for compliance. So the LAST line
+// carries the over-limit fact whenever it holds: "no growth" and "within the 10% law" are different
+// claims, and this surface never lets the first stand in for the second.
+const stillOver = ["surface A  mcp-shell/src", "surface B  fork (ours)"].filter((n) => {
+  const key = n.startsWith("surface A") ? "mcpShell" : "fork"
+  return overLimit(observed.surfaces[key])
+})
+if (stillOver.length) {
+  console.log(
+    `tool-surface: ${stillOver.join(" and ")} sit(s) OVER the documented ${(observed.limit * 100).toFixed(0)}% limit (${pct(observed.surfaces.mcpShell.ratio)} / ${pct(observed.surfaces.fork.ratio)}) — "no growth" is not "within the limit"; the limit is a documented target the ratchet stops from worsening, not a bar this run cleared.`,
+  )
+}

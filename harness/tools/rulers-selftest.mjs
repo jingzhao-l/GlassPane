@@ -55,6 +55,16 @@ const GUARD_RANGES = ["harness/contracts/", "harness/glasspane-harness/", ".exte
   }
 }
 
+// The set of untracked paths that already existed when the battery started. The closure check
+// below only compared TRACKED files (`git status` filtered `??`), so a control that leaked an
+// untracked scratch file — the very leak control 13/21b's neutered copies `rmSync` to clean up —
+// would pass "no tracked file left modified" while the scratch stayed on disk. Snapshot the
+// untracked set here and refuse any NEW untracked path at closure: a control that cannot prove it
+// removed its own scratch has not proved it removed it.
+const untrackedAtStart = new Set(
+  git("-c", "core.quotepath=off", "status", "--porcelain", "-z").split("\0").filter((l) => l.startsWith("?? ")).map((l) => l.slice(3)),
+)
+
 /** Run a ruler from the repository root and capture exit code plus both streams. */
 const run = (rel, args = ["--check"]) => {
   try {
@@ -326,6 +336,19 @@ mustGoRed(
   ["--check"],
   1,
   ["packages/desktop is declared under deletedFromTree"],
+)
+// product-surface's `installer-urls` REPO check used to OR two IDENTICAL strings (`` `REPO=\"x\"` ``
+// and `` `REPO="${x}"` `` — the same after template evaluation), a dead branch that could never be
+// the one to save it. It now matches the double- and single-quote shapes for real, so a wrong repo
+// in either quoting must go red by name. This drives the double-quote form (what install.sh ships).
+mustGoRed(
+  "harness/glasspane-harness/scripts/install.sh",
+  "product-surface: a wrong REPO in install.sh is red by name",
+  (text) => text.replace('REPO="jingzhao-l/glasspane-harness"', 'REPO="someone-else/not-this-product"'),
+  "harness/tools/product-surface.mjs",
+  ["--check"],
+  1,
+  ["installer-urls] install.sh REPO is not the product's repo"],
 )
 
 // 13. causality, not coincidence: with the brand guard removed, control 1 goes green. That is the
@@ -627,6 +650,27 @@ mustGoRed(
   1,
   ["the scan set changed identity"],
 )
+// verdict-synthesis counted only the `?` arm of a ternary, so a false-arm verdict
+// (`ok ? "passed" : "failed"`) scored 1 and the false half was invisible. The rule now counts both
+// arms (2), and the in-ruler positive control demands EXACTLY 2 — so a predicate that regresses to
+// `?`-only makes that control fire. This mutation restores the one-arm scoring and demands the
+// exact-count refusal by name: the fixed point for "the false arm is a verdict too".
+mustGoRed(
+  "harness/tools/surface-semantics.mjs",
+  "surface-semantics: a ternary scored by one arm is refused by the exact-count positive control",
+  (text) => {
+    const next = text.replace(
+      "if (isBookkeeping(code.slice(0, match.index))) continue\n    count += 2",
+      "if (isBookkeeping(code.slice(0, match.index))) continue\n    count += 1",
+    )
+    if (next === text) throw new Error("control could not locate the ternary `count += 2` — it would prove nothing")
+    return next
+  },
+  "harness/tools/surface-semantics.mjs",
+  ["--check"],
+  2,
+  ["expected exactly 2"],
+)
 
 mustGoRed(
   "harness/contracts/surface-semantics.json",
@@ -677,6 +721,20 @@ mustGoRed(
   ["--check"],
   1,
   ["golden counts disagree"],
+)
+// The forged-`edited` control above proves the bucket whose name LIST can be cross-checked. The
+// largest bucket, `counts.identical`, has no name list — and forging it to a value whose bucket sum
+// still equals `refFiles` would slip past even the new arithmetic, so this control forges it to a
+// value that BREAKS the sum (identical+edited+deleted must equal refFiles) and demands the identity
+// diagnosis by name. Before the `refFiles` field existed, this exact forgery exited 0.
+mustGoRed(
+  "harness/contracts/fork-diff.json",
+  "fork-diff: a forged counts.identical breaks the bucket-sum identity and is red",
+  (text) => json(text, (g) => (g.counts.identical = 1)),
+  "harness/tools/fork-diff.mjs",
+  ["--check"],
+  1,
+  ["identical", "must sum to the total"],
 )
 mustGoRed(
   "harness/contracts/tool-surface.json",
@@ -787,6 +845,17 @@ mustGoRed(
 if (git("status", "--porcelain").split("\n").filter((l) => l && !l.startsWith("??")).length > 0) {
   bad("closure: the battery left tracked files modified in the worktree:\n" + git("status", "--porcelain"))
 } else ok("closure: no tracked file left modified")
+
+// Untracked scratch the battery created and did not remove. The tracked check above is blind to
+// it (`??` filtered out), so this is the half that catches a control leaking its scratch dir.
+const untrackedAtEnd = git("-c", "core.quotepath=off", "status", "--porcelain", "-z")
+  .split("\0")
+  .filter((l) => l.startsWith("?? "))
+  .map((l) => l.slice(3))
+const leakedScratch = untrackedAtEnd.filter((rel) => !untrackedAtStart.has(rel))
+if (leakedScratch.length) {
+  bad("closure: the battery left untracked scratch it created and did not remove:\n" + leakedScratch.map((r) => `  ${r}`).join("\n"))
+} else ok("closure: no untracked scratch left behind")
 
 if (failures.length) {
   console.error(`rulers-selftest: ${failures.length} control(s) failed to behave as claimed`)

@@ -779,7 +779,12 @@ check("installer-registry", sh.includes('NPM_REGISTRY="${GLASSPANE_HARNESS_REGIS
 check("installer-registry", sh.includes("integrity: npm dist.integrity"), "install.sh's npm success line no longer names the integrity evidence that channel actually relies on")
 check("installer-registry", sh.includes("product signature: not checked on this channel"), "install.sh's npm success line dropped its verification state — the channel that checks no signature must not read like one that does")
 check("installer-urls", sh.includes("GlassPane engine"), "install.sh does not tell the user that gp_* needs the GlassPane engine running")
-check("installer-urls", sh.includes(`REPO=\"` + product.repo + `\"`) || sh.includes(`REPO="${product.repo}"`), "install.sh REPO is not the product's repo")
+// Two quoting shapes, because a shell assignment may be single- or double-quoted: the left
+// operand is the double-quoted form `REPO="…"` (what install.sh writes today) and the right is
+// the single-quoted `REPO='…'`. The right operand used to be the double-quoted form again
+// (`` `REPO="${repo}"` `` — identical to the left), a dead branch that could never be the one to
+// save the check; it now actually covers the other quoting shape.
+check("installer-urls", sh.includes(`REPO="${product.repo}"`) || sh.includes(`REPO='${product.repo}'`), "install.sh REPO is not the product's repo")
 // The one place the installer names the upstream project to a user is the banner's
 // lineage line. brand-surface exempts it (the line says "fork", so LINEAGE_LINE
 // spares it), which is correct for attribution but left it unpinned: an edit that

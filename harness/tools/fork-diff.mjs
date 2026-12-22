@@ -214,7 +214,22 @@ if (!ref) {
   if (!Number.isFinite(golden.counts?.identical)) {
     die(1, `golden counts disagree: counts.identical records ${JSON.stringify(golden.counts?.identical)}, not a number — the four-bucket declaration is incomplete; re-run --record with the reference clone present.`)
   }
-  console.log(`  counts cross-check: edited/added/deleted equal their own name lists; identical (${golden.counts.identical}) is carried from the record — upstream bytes NOT observed here, so it cannot be re-derived in this lane.`)
+  // `identical` is the one bucket with no name list to cross-check against in this lane, and it is
+  // the largest (4,625 of 6,775) — the number the READMEs quote as "byte-identical". Forging it
+  // used to pass here because nothing compared it to anything. It is not free-floating, though:
+  // every upstream file lands in exactly one of identical/edited/deleted, so
+  // `identical + edited + deleted === refFiles` is an identity of the measurement. With the
+  // upstream total recorded in the golden (`refFiles`), a forged `identical` breaks this sum and
+  // goes red — the same "the golden's own arithmetic" shape `tool-surface` uses for its LOC total.
+  const refFiles = golden.refFiles
+  const sum = golden.counts.identical + (golden.counts.edited ?? 0) + (golden.counts.deleted ?? 0)
+  if (!Number.isFinite(refFiles)) {
+    die(1, `golden counts disagree: the golden records no numeric refFiles (upstream file total) — without it counts.identical cannot be falsified in this clone-free lane, so a forged identical would read clean. Re-run --record with the reference clone present.`)
+  }
+  if (sum !== refFiles) {
+    die(1, `golden counts disagree: identical ${golden.counts.identical} + edited ${golden.counts.edited} + deleted ${golden.counts.deleted} = ${sum}, but the golden records ${refFiles} upstream file(s) — every upstream file is exactly one of identical/edited/deleted, so the three buckets must sum to the total. counts.identical has no name list to check against here, and this identity is what makes a forged value go red. Re-run --record with the reference clone present.`)
+  }
+  console.log(`  counts cross-check: edited/added/deleted equal their own name lists; identical (${golden.counts.identical}) is carried from the record, and identical+edited+deleted = ${sum} = refFiles holds — upstream bytes NOT observed here, so identical is not re-derived, but a forged value breaks the bucket sum and is refused.`)
 
   // What a clone-free lane CAN still check is **our** side of the divergence:
   // every edited vendored file carries the fork-side hash recorded when the
@@ -303,6 +318,13 @@ const observed = {
   forkPath: forkRel,
   referenceClone: refRel,
   observedAt: new Date().toISOString().slice(0, 10),
+  // The upstream file total, recorded so the clone-free lane can falsify `counts.identical`.
+  // Every upstream file falls into exactly one of identical/edited/deleted, so
+  // `identical + edited + deleted === refFiles` is an identity of the measurement — not a
+  // restatement of the bucket we want to check. Without this number `identical` (the largest
+  // bucket, the one the READMEs quote) had no reader in the offline lane: forging it to 1
+  // printed the lie and exited 0. See the offline cross-check below.
+  refFiles: ref.size,
   counts: { identical: identical.length, edited: edited.length, added: added.length, deleted: deleted.length },
   edited: edited.sort(),
   added: added.sort(),
