@@ -2,6 +2,75 @@
 
 一次同步一条，倒序。每条必须给出：**改动面数字**（`fork-diff` 输出）、**跑了哪些闸、结果如何**、**没跑的部分照实写没跑**。
 
+## 2026-12-22 · 纯审查轮 + 四处尺子层修复（不取号）—— 四把尺子"读不到自己最大主张"的盲区
+
+### 〇、本轮性质与号是怎么花的
+
+两路（正确性 + 安全/供应链）只读审查 + 全部门禁复跑。正确性审出 **4 条尺子层缺陷**，安全/供应链审出 **0 条**（安装/发布链实测是这一面最硬的地方：curl 通道校验 SHA256 与 GPG 指纹、postinstall 钉 registry 重算 integrity、publish 钉 registry、release.yml 全部 action SHA 钉、签名硬失败）。4 条全部修复并各配固定点，**不取号**：缺陷都在父仓尺子层 `harness/tools/`，不在发布子树 `harness/glasspane-harness/` 内——`release-artifact --check` 仍绿（split main tree == trunk 子树，仅 SYNCLOG 台账落后属 `△` 容忍），产品树一字未动，`v0.15.27` 三格已齐。取号只会烧一个号而发布物不变。
+
+### 一、四条缺陷与修法（提交 `b62c3811` + `5df2ef43`）
+
+1. **fork-diff：`counts.identical` 在无参照克隆的 CI 车道不可证伪。** 该桶最大（4625/6775），却是四桶里唯一没有 name list 对账的；离线车道只断 `Number.isFinite(identical)`，把 identical 伪写成 1 会打印谎言并 exit 0（实测）。**修**：在线车道记上游文件总数 `refFiles`（`identical+edited+deleted == refFiles` 是测量的身份不是重述），离线车道断言该身份；伪写的 identical 破坏桶和即红。金样重记补 `refFiles=6632`（4625+299+1708），四桶逐字不变、observedAt 2026-12-21→12-22。
+2. **surface-semantics：`verdict-synthesis` 只数三元表达式的 `?` 臂。** `ok ? "passed" : "failed"` 只算 1，于是每条三元都可在 false 臂上长一个 verdict 而记录只动 1。**修**：把整条 `? … : …` 当一个单位数两臂=2（保留 status/state 记账排除），并排除对象字面量 `{ kind: "failed" }` 的冒号——朴素的 `:\s*` 前缀会在 mcp-shell 里误数 **4** 处 property 冒号（实测，故不走那条路）。in-ruler 正控加 `exact: 2`，只数 ? 臂即红。
+3. **product-surface：`installer-urls` 的 REPO 断言两个操作数逐字相同**（`` `REPO=\"x\"` `` 与 `` `REPO="${x}"` `` 求值后一样），右臂是永不可能救场的死分支。**修**：右臂改成单引号形 `REPO='x'`，真正覆盖另一种引号写法。
+4. **tool-surface：最终行 `no growth past the recorded baseline` 读起来像合规**，而两个表面都坐在 10% 限外（21.23% / 23.76%）。棘轮设计（crossing check 已花掉、只靠 LOC 棘轮守、`announceOverLimit` 大声喊 OVER LIMIT/ALREADY SPENT）**保持不动**——把"超限即红"做成判决会让闸永久红，正是棘轮明令禁止的形状（"never redefine the number to make a check pass"）。只把最终行补上"no growth 不等于 within the limit"，让只扫最后一行的人也不再把它读成合规。**判维持设计 + 补一行诚实**，不是把棘轮改成禁令。
+
+**rulers-selftest 的 closure 自查原先只盘 tracked 文件**（过滤 `??`），控制泄漏的 untracked scratch 无人报。**修**：电池开工时快照 untracked 集，收口断言无新 untracked 路径。
+
+### 二、固定点（`rulers-selftest` 新增/加强，均驱动各自具名红；电池 41 ok / 0 miss）
+
+| 修复 | 控制 | 实跑证据 |
+| --- | --- | --- |
+| fork-diff 伪写 identical | 带克隆 → exit 1 具名 "printed claim with no reader"；**离线车道**（手动隐藏 .git）→ 伪写 identical=1 exit **1** 具名 "must sum to the total"，未伪写 exit 0 | 两个车道都验过 |
+| surface-semantics false 臂 | 把 ternary 退回只数 ? 臂 → 正控 exit **2** 具名 "expected exactly 2" | 反向变异实跑 |
+| product-surface REPO | install.sh 改错 REPO → installer-urls exit **1** 具名；单引号 REPO='...' → exit **0**（旧死分支会假红） | 双向实跑 |
+| closure untracked | 电池 41 ok，含 "no untracked scratch left behind" | 绿 |
+
+### 三、改动面数字（fork-diff 输出，未变）
+
+`4625/6775 byte-identical / 299 edited / 143 added / 1708 deleted` —— 与 0.15.21…0.15.27 逐字一致，**零形状漂移**（本轮只动 `harness/tools/` 与金样 `refFiles` 字段，不在 fork-diff 的子树里，四桶不动；金样因 SYNCLOG 本轮条目会随台账再 `--record` 一次，仍只 hash 移动）。
+
+### 四、闸读数（2026-12-22 实测）
+
+| 闸 | 数字 | 判据 |
+| --- | --- | --- |
+| fork-diff | 4625/6775 identical / 299 edited / 143 added / 1708 deleted，`--check` 绿 | 四桶不变 |
+| tool-surface | 面 A 21.23% / 面 B 23.76%（均在 10% 限外，crossing check 已花掉，仅 LOC 棘轮守；最终行现明说"no growth ≠ within limit"） | 无增长 |
+| surface-semantics | 0 hit / 23 文件，正控 3/3 触发（verdict-synthesis 加 exact=2） | 绿 |
+| brand-surface | 血缘 9716（baseline 9716）/ 3358 文件，正控 8/8 触发 | 无漂移 |
+| product-surface | 6644 agreement / 0 problem @0.15.27（REPO 断言已修真覆盖单引号） | 绿 |
+| hook-liveness | `--check` 21 hooks vs v1.18.32 no drift / bound 2/2 | 绿 |
+| kernel-pin | iterate-kernel@0.1.24 = published latest，26 契约文件 sha + 锁完整性同号 | 绿 |
+| kernel-conformance | 16 fixture / 1 impl / golden 全对 | 绿 |
+| release-artifact | split main tree == trunk 子树；v0.15.27 仅 SYNCLOG 落后（`△` 容忍） | 绿 |
+| check-workflows | `--self-test` 48 case、5 workflow clean | 绿 |
+| check-doc-links | 无死链、无失效锚点、双语成对 | 绿 |
+| rulers-selftest | 41 ok / 0 miss | 绿（含本轮 3 枚新控制 + closure untracked 半） |
+| 包测试 | opencode 216 pass / 0 fail；tui 37 pass / 0 fail | 绿 |
+| 包 typecheck | opencode / tui / sdk-js / plugin 全 exit 0 | 绿 |
+| publish --dry-run | glasspane-harness@0.15.27 packs cleanly | 绿 |
+
+### 五、端到端安装与验签（本轮实测，三条通道）
+
+- npm：`npm i -g --prefix <tmp>` → `glasspane-harness --version` = 0.15.27；`verify-published 0.15.27` 全绿（装已发布 tarball、`--version`、os/cpu/version 闸读已安装包、web app served）。
+- bun：`BUN_INSTALL=<tmp> bun add -g` → 占位脚本按设计拒绝并打印 agent 可执行 remedy；照 remedy 跑 `node postinstall.mjs` 后 `--version` = 0.15.27。
+- curl 资产兜底：用失败 npm 桩强制走 GitHub release asset → **sha256 对 SHA256SUMS.txt 校验通过 + GPG 验签通过（signing key 0929EA31DF4F7429F63FC53189D88B1D043A1298，== install.sh 锚定指纹）** + `--version` = 0.15.27。0.6.4 那条"curl 从不验签"的缺陷已真修且实测。
+
+### 六、gp_* 引擎握手（把上一轮"未观测"转成"已观测"）
+
+本机有 `glasspaned`（pid 67667，v1.26.0，protocol 0）。有界单发探针（发一条 `hello`、读一行、销毁 socket、6s 硬超时、两次 pgrep 证明退出）实测：`hello` 答 OK，result 含 `capabilities(11: attach/act/observe/assert_element/diagnose/last_evidence/snapshot/restore/audit_ui/capture_view/probe_status), engine, identity, permissions, pid, protocolVersion, stateRoot, version`。**gp_* 工具面的引擎握手已观测**。完整 observe/act 真轮次仍需真模型——**未观测**（物理边界）。
+
+### 七、诚实边界（未观测）
+
+真模型轮次、真 TUI 会话观感：**未观测**（物理边界）。上游已跃迁 v2.x（12-21 条目实测 v2.5.1 删了插件地板），本轮**不**决定是否跟进——那是产品边界 + 整轮迁移的独立决策。
+
+### 八、本轮决定（依据 → 回滚）
+
+1. **不取号** —— 依据：4 条缺陷都在父仓尺子层 `harness/tools/`，不在发布子树，`release-artifact --check` 仍绿、产品树未动、`v0.15.27` 三格已齐。回滚：无（未改版本线）。
+2. **tool-surface 的 10% 限维持棘轮、不改判成"超限即红"** —— 依据：那会让闸永久红，正是棘轮明令禁止的形状（"never redefine the number to make a check pass"）；改为在最终行明说"no growth ≠ within limit"。回滚：`git revert b62c3811`。
+3. **verdict-synthesis 用"整条三元数两臂"而非加 `:` 前缀** —— 依据：朴素 `:` 前缀会在 mcp-shell 误数 4 处对象字面量冒号（实测）。回滚：`git revert b62c3811`。
+4. **金样 `--record` 补 `refFiles`** —— 依据：只 hash 移动 + 新增一个测量身份，四桶逐字不变。回滚：`git revert b62c3811`（金样随回滚一起退回）。
+
 ## 2026-12-21 · 纯审查轮 + 一处尺子层修复（不取号）—— `hook-liveness --probe` 把"上游删掉插件地板"误诊成"测不了"
 
 ### 〇、本轮性质与号是怎么花的
