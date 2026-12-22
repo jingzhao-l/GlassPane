@@ -2240,3 +2240,26 @@ schema / daemon / mcp-shell）与 tag/Release/registry 两包全对齐 1.31.21�
 卡片展开（折叠态少渲染），不影响判据。全程隔离 `--state-dir` + 临时 app 副本，**未触碰真 daemon**
 （PID 37387 / `~/.glasspane`，evidence 目录 582 条完好），走查完只关自己起的副本（两次 `pgrep` 复核空命中）。
 同轮 `--permissions`（隔离根）三席 granted、developer-tools `unverifiable` 并自陈只读语义（`--state-dir` root 未被咨询）。
+
+## 2026-12-22 · 发版轮真机核对（daemon 半已做、面板 AX 走查本机做不到）
+
+本机 `swift build --package-path engine --product glasspaned` 经 `DEVELOPER_DIR=/Library/Developer/CommandLineTools`
+构建成功（CLT 27.3 能编 `GlassPaneEngine`+`glasspaned`，但**编不了** `glasspane-settings`——它要 Xcode 的
+`SwiftUIMacros` 插件，CLT 没有；而本机 Xcode 已升到 27.2、其许可尚未接受，`swift`/`lldb`/`/usr/bin/git` 都被
+`xcodebuild -license` 那道闸拦住、接受它需要交互式 `sudo` 口令，无人值守场景跑不了）。
+
+- **`glasspaned --state-dir <隔离根> --permissions`** → rc=0，`verdict=granted`；accessibility / input-monitoring /
+  screen-recording 三席 `granted`，developer-tools 诚实 `unverifiable`（TCC 无查询 API）。它照例自陈
+  「`--permissions` reads no state，这趟点名的 `--state-dir` root 未被咨询」。未按 2026-10-06 的坑写
+  `GLASSPANE_STATE_DIR=<dir>`，用 `--state-dir` 旗标。
+- **`glasspaned --check-developer-tools`** → `verdict=unverifiable`、`launch/attach=spawnFailed`：诚实报"这一趟没量到"
+  并给下一步（先 `xcrun --find lldb`），**不是**拒绝、不改任何勾选。根因同上——受限真实 lldb 探测要 spawn `lldb`，
+  而 `lldb` 被 Xcode 许可闸拦住（`spawnFailed`），故这一席本机读成 `unverifiable`。这是环境限制的诚实读数，不是缺陷。
+- **面板 AX `kAXPressAction` 走查本机做不到**：它要 `engine/.build/debug/glasspane-settings`，而该可执行文件只能由
+  已许可的 Xcode 编出（CLT 缺 SwiftUI 宏插件、`swift test` 测试目标也因依赖 `glasspane-settings` 编不了）。
+  **补上它需要的一条人工动作**：在一台 Xcode 许可已接受的机器上跑
+  `xcodebuild -license accept`（需口令）后 `swift build --package-path engine`，再按 12-12/12-13 的走查脚本
+  （隔离 `make-app.sh --settings-bin engine/.build/debug/glasspane-settings --out <临时目录> --skip-daemon` +
+  自写 Swift AX walker 压 `gp-nav-*` 切 pane 判非幻影）。本轮 Swift 测试的权威闸是 CI（有许可的 Xcode），
+  本机 `swift test` 全被这道许可闸拦住。
+- **真 daemon 未触碰**：全程隔离 `--state-dir`，真 daemon `~/.glasspane/evidence` 582 条完好（`ls | wc -l` 实测）。

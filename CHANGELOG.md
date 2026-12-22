@@ -3,6 +3,39 @@
 本文件记录 GlassPane 的值得注意的变更。格式遵循 Keep a Changelog，版本号遵循 Semantic Versioning，条目按时间倒序。
 
 
+## [1.31.24] — 2026-12-22
+
+**版本判断：patch。** 四条判据一条没碰：状态文件字段没动、退出码集合没动、CLI 参数没动、
+npm 包 `bin` 声明没动。本版只修一处**测试**的时间炸弹（无产品代码、无对外行为面变化）；
+之所以取号而不是"纯 docs"，是因为 HEAD 的 CI 在 `engine (Swift)` 这条 lane 上真实红了，
+`assert-tag-ready` 要求被 tag 的那笔 sha 上 `ci.yml` 最新一条 success——红了就发不出版，
+所以这处测试修复必须随一个新 tag 发出，才能让发布物的树过 CI。
+
+- **修的缺陷（`EngineP5Batch3Tests` 两枚用例押在真实墙钟上，到点必红）**：
+  `testCorruptEntryFallsBackToMtime` 与 `testCreatedAtTakesPriorityOverMtime` 注入固定时钟
+  `injectedNow = 1_800_000_000`（2027-01-15 UTC），却让"损坏回退 mtime / createdAt 优先于
+  mtime"这两条判定的**前提**押在测试运行当刻的真实墙钟上——`store.write()` 用真实时钟给文件
+  盖 mtime。失效模式：`injectedNow − 30 天 = 2026-12-16`，一旦真实日历翻过这一天，写盘时盖的
+  mtime 相对注入时钟就不再是"过去"；损坏那枚于是读成"新鲜"，`prune(olderThanDays: 30)` 回 0、
+  档案仍在，与用例要证的"损坏回退 mtime ⇒ 过期可删"正好相反。本机实测：CI run 50718755262
+  （HEAD `18b71d94`）`testCorruptEntryFallsBackToMtime` 红——
+  `XCTAssertEqual failed: ("0") is not equal to ("1") - corrupt entry must be removable via
+  mtime fallback`，而 `testCreatedAtTakesPriorityOverMtime` 当时靠 `mtime < injectedNow` 的
+  断言侥幸仍绿，但它的前提同样押在真实墙钟上、到 2027-01-15 也会翻。修法取最小：两条用例在写盘
+  之后用 `FileManager.setAttributes` 把 mtime 钉到 `injectedNow − 40 天`（2026-12-06），使
+  "旧 mtime" 相对注入时钟恒真、与真实墙钟无关，且仍然证明各自要证的那条判定（损坏那枚回退
+  mtime ⇒ 过期可删；正常那枚 createdAt 新鲜优先于旧 mtime ⇒ 保留）。反向：把两处
+  `setAttributes` 删掉即回到押墙钟的旧形态，损坏那枚在本机当前日历下复现 `("0") != ("1")`。
+  这是**测试夹具**的时间炸弹，不涉产品行为，故 patch。全仓扫描确认：仅此两枚用例把
+  "真实墙钟 mtime" 与 "固定未来 now" 配在一起；其余过龄/保留用例要么把 mtime 钉到远早于任何
+  天档的固定点（`DailyRound20261105` 的 `1_000_000`）、要么以 `createdAt` 判龄（
+  `DurableFileWriteTests`、`EvidenceArchiveSafetyTests` 的 `daysAgo(400)`）、要么用真实
+  `now`（`DailyRound20261104`），均无同类炸弹。
+
+**发布物核对**：tag `v1.31.24`、Release 非草稿、归档不含 harness、registry 两包等号——见
+本轮收口汇报与 `specs/` 台账（只新增，不改历史结论）。
+
+
 ## [1.31.23] — 2026-12-11
 
 **版本判断：patch。** 四条判据一条没碰：状态文件字段没动、退出码集合没动、CLI 参数没动、
