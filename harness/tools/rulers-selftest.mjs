@@ -723,18 +723,22 @@ mustGoRed(
   ["golden counts disagree"],
 )
 // The forged-`edited` control above proves the bucket whose name LIST can be cross-checked. The
-// largest bucket, `counts.identical`, has no name list — and forging it to a value whose bucket sum
-// still equals `refFiles` would slip past even the new arithmetic, so this control forges it to a
-// value that BREAKS the sum (identical+edited+deleted must equal refFiles) and demands the identity
-// diagnosis by name. Before the `refFiles` field existed, this exact forgery exited 0.
+// largest bucket, `counts.identical`, has no name list — this battery runs WITH the clone present,
+// so here it is caught by the clone-present lane's "recorded != measured" comparison. The forgery
+// below drives exactly that, demanding the "printed claim with no reader" diagnosis by name.
+//
+// (The `refFiles` bucket-sum identity added in this same change is the OFFLINE-lane fixed point:
+// without the clone, `identical` had no reader at all and this forgery exited 0. The battery cannot
+// hide the clone to reach that lane, so that half is proven by the offline run recorded in SYNCLOG —
+// identical forged to 1 there exits 1 naming "must sum to the total", and the unforged golden passes.)
 mustGoRed(
   "harness/contracts/fork-diff.json",
-  "fork-diff: a forged counts.identical breaks the bucket-sum identity and is red",
+  "fork-diff: a forged counts.identical is red, not a printed claim with no reader",
   (text) => json(text, (g) => (g.counts.identical = 1)),
   "harness/tools/fork-diff.mjs",
   ["--check"],
   1,
-  ["identical", "must sum to the total"],
+  ["counts block was a printed claim with no reader"],
 )
 mustGoRed(
   "harness/contracts/tool-surface.json",
