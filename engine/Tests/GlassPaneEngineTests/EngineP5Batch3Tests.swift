@@ -123,9 +123,18 @@ final class EngineP5Batch3Tests: XCTestCase {
         let dir = try makeTempDir("createdat-prio")
         defer { try? FileManager.default.removeItem(atPath: dir) }
         let store = makeStore(dir: dir)
-        // Fresh by createdAt (10 days < 30) but old by mtime (real wall clock
-        // is days before the injected now) — createdAt must win → kept.
+        // Fresh by createdAt (10 days < 30) but old by mtime — createdAt must win → kept.
         XCTAssertTrue(store.write(pack(createdAt: daysAgo(10), seed: 3)))
+        // Pin the mtime to a fixed point BEFORE the injected now instead of trusting the
+        // real wall clock: the precondition below ("mtime older than injected now") is what
+        // makes this test prove the priority, and once the real clock reaches `injectedNow`
+        // (2027-01-15) a real-clock mtime would no longer be "old", silently turning the
+        // setup into a no-op. 40 days before injectedNow keeps "old mtime, fresh createdAt"
+        // true on every future run.
+        try FileManager.default.setAttributes(
+            [.modificationDate: injectedNow.addingTimeInterval(-40 * 86_400)],
+            ofItemAtPath: dir + "/" + opId(3) + ".json"
+        )
         let mtime = (try? FileManager.default.attributesOfItem(
             atPath: dir + "/" + opId(3) + ".json"
         )[.modificationDate] as? Date)
@@ -145,6 +154,18 @@ final class EngineP5Batch3Tests: XCTestCase {
         // which is old relative to the injected now → expired.
         let fileURL = URL(fileURLWithPath: dir + "/" + opId(4) + ".json")
         try Data("{corrupt".utf8).write(to: fileURL)
+        // Pin the mtime to a fixed point BEFORE the injected now, rather than relying
+        // on the real wall clock being old enough. The fallback reads mtime, and a write
+        // stamps it with the real clock: while `injectedNow` (1_800_000_000 = 2027-01-15)
+        // minus the 30-day cutoff (2026-12-16) stayed in the future this passed by luck,
+        // and on 2026-12-16 the real clock crossed it — the corrupt entry then read as
+        // "fresh" and prune removed 0, failing for a reason that has nothing to do with
+        // the fallback the test exists to prove. 40 days before injectedNow is unambiguously
+        // expired and stays expired on every future run.
+        try FileManager.default.setAttributes(
+            [.modificationDate: injectedNow.addingTimeInterval(-40 * 86_400)],
+            ofItemAtPath: fileURL.path
+        )
 
         let removed = store.prune(olderThanDays: 30)
         XCTAssertEqual(removed, 1, "corrupt entry must be removable via mtime fallback")
