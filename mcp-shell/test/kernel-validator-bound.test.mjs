@@ -105,8 +105,34 @@ test('发布副本那一臂住在 `published-artifact.test.mjs`，这里不留�
   }
 })
 
-test('单位之争：zod 的 max 量 UTF-16 码元，所以内核那个数必须是偶数（Swift 的 emoji 夹具靠这条前提）', () => {
+test('单位之争：zod 4.6.7 的 max 数码点（不是 UTF-16 码元），所以内核那个上限按码点计', async () => {
+  // 2026-12-23 改正：此前这条只断言 `validator % 2 === 0`，并把标题写成"zod 的 max 量 UTF-16
+  // 码元"——那是错的，且这个断言对编码单位是空的（偶数上限在任何单位下都成立）。Swift 那一侧
+  // 当年据此把 summary 长度按 `utf16.count` 量，于是内核收下的 1100-emoji 行（1100 码点 / 2200
+  // 码元）被 Swift 错拒：一个契约两个判决。这里改成直接拿装好的内核验证器实测，锁住真实单位。
   const validator = readKernelValidatorConstant()
-  assert.equal(validator % 2, 0, `SUMMARY_MAX_LENGTH=${validator} 不是偶数：`
-    + '引擎侧的夹具按"一个 emoji = 2 个 UTF-16 码元"构造恰好在线/越界的两串，奇数会让那两条断言各说各话')
+  const { DecisionLogEntrySchema } = await import(
+    path.join(installedKernelRoot(), 'dist', 'decision-log-entry.js')
+  )
+  const entry = (summary) => ({
+    entryId: 'dl_' + '0'.repeat(26), sequence: 0, prevEntryHash: '',
+    summary, outcome: 'pass', createdAt: '2026-01-01T00:00:00.000Z',
+  })
+  const accepts = (summary) => DecisionLogEntrySchema.safeParse(entry(summary)).success
+
+  // 码点单位：恰 `validator` 个 emoji = `validator` 码点（2×UTF-16 码元）→ 收；多一个码点 → 拒。
+  const emoji = '\u{1F600}'
+  const atBound = emoji.repeat(validator)
+  assert.equal([...atBound].length, validator, `emoji 夹具前提：${validator} 个 emoji 应是 ${validator} 码点`)
+  assert.equal(atBound.length, validator * 2, `emoji 夹具前提：UTF-16 码元数应是 ${validator * 2}`)
+  assert.ok(accepts(atBound),
+    `内核按码点计数：${validator} 个 emoji（${validator} 码点 / ${validator * 2} UTF-16 码元）必须被收下——`
+    + '若这里红了，说明 zod 的 max 量的是 UTF-16 码元，Swift 侧的单位又要跟着改')
+  assert.equal(accepts(emoji.repeat(validator + 1)), false,
+    `内核必须拒 ${validator + 1} 个码点的 summary（越界一个码点）`)
+  // 组合字符：3000 码点 / 1500 字素簇——码点单位拒，字素簇单位会收，锁死"不是字素簇"。
+  const combining = ('e\u0301').repeat(1500)
+  assert.equal([...combining].length, 3000)
+  assert.equal(accepts(combining), false,
+    '内核按码点拒 3000 码点 / 1500 字素簇的组合字符串——字素簇单位会漏判')
 })

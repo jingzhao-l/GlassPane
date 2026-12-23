@@ -340,7 +340,10 @@ final class DailyRound20261022VerdictTests: XCTestCase {
         let bound = try publishedSummaryBound()
         XCTAssertEqual(DecisionLogEntry.summaryMaxLength, bound,
             "引擎侧的 summary 上限与被钉语料里的 maxLength 不同号：一个账本行会在一侧收下、另一侧拒掉")
-        XCTAssertEqual(bound % 2, 0, "下面的 emoji 夹具假设一个 emoji = 2 个 UTF-16 码元")
+        // 单位是码点（2026-12-23 改正）：夹具用 `bound` 个 emoji 构造恰好等于上限的那一串，
+        // 每个 emoji 是 1 码点，所以这里不再要求 bound 是偶数——旧夹具按 UTF-16 码元构造时
+        // 才需要那个前提。内核 0.1.25 的 fixture 注释与 `z.string().max` 实测都数码点。
+        XCTAssertGreaterThan(bound, 0, "summary 上限必须是正数，否则 emoji 夹具没有意义")
     }
 
     private func decisionLogData(summary: String, dimension: String? = nil) throws -> Data {
@@ -353,31 +356,46 @@ final class DailyRound20261022VerdictTests: XCTestCase {
         return try JSONSerialization.data(withJSONObject: object)
     }
 
-    /// REVERSE：把 `summary.utf16.count` 换回 `summary.count` → 超界那一条红（1025 个字素簇
-    /// 在旧单位里"没超"），报错数字那一条也红（旧代码报的是 1025）。
-    func testAstralSummaryIsRefusedAtExactlyTheLengthTheKernelRefusesIt() throws {
-        let bound = try publishedSummaryBound()
-        let emoji = "\u{1F600}"       // U+1F600 GRINNING FACE：1 个字素簇、1 个标量、2 个 UTF-16 码元
+    /// REVERSE（2026-12-23 改正单位后重写）：把 `summary.unicodeScalars.count` 换回
+    /// `summary.utf16.count` → 「1100 个 emoji」那条红（内核收下 1100 码点/2200 码元，旧代码
+    /// 按 2200 码元拒掉）；换回 `summary.count` → 「1500 个组合 é」那条红（内核拒 3000 码点，
+    /// 旧代码按 1500 字素簇收下）。两条各锁一个错误单位，报错数字也各按各的码点数。
+    ///
+    /// 内核实测（iterate-kernel 0.1.25，zod 4.6.7）：`z.string().max(2048)` 数的是**码点**
+    /// （`Array.from(value).length`），所以 2048 个 emoji（2048 码点 / 4096 UTF-16 码元）收、
+    /// 2049 个拒；1500 个 `e\u{0301}`（3000 码点 / 1500 字素簇）拒。
+    func testSummaryBoundIsCountedInCodePointsAsTheKernelCountsIt() throws {
+        let bound = try publishedSummaryBound()   // 2048
+        let emoji = "\u{1F600}"                    // 1 码点、1 字素簇、2 个 UTF-16 码元
 
-        let atBound = String(repeating: emoji, count: bound / 2)
-        XCTAssertEqual(atBound.count, bound / 2, "字素簇数：\(atBound.count)")
-        XCTAssertEqual(atBound.utf16.count, bound, "UTF-16 码元数：\(atBound.utf16.count)")
+        // 恰好等于上限：2048 个 emoji = 2048 码点（= bound），两侧都必须收下。
+        let atBound = String(repeating: emoji, count: bound)
+        XCTAssertEqual(atBound.unicodeScalars.count, bound, "码点数：\(atBound.unicodeScalars.count)")
+        XCTAssertEqual(atBound.utf16.count, bound * 2, "UTF-16 码元数是两倍：\(atBound.utf16.count)")
         XCTAssertNoThrow(
             try DecisionLogEntry.decodeAndValidate(decisionLogData(summary: atBound)),
-            "恰好等于上限的一行，两侧都必须收下"
+            "恰好 2048 码点的一行，两侧都必须收下（UTF-16 单位在这里是 4096，旧代码会错拒）"
         )
 
-        let overBound = String(repeating: emoji, count: bound / 2 + 1)
-        XCTAssertEqual(overBound.count, bound / 2 + 1)
-        XCTAssertLessThan(
-            overBound.count, bound,
-            "旧单位正是从这里开始漏判：字素簇数还在线上，契约的单位已经在线下"
-        )
-        XCTAssertEqual(overBound.utf16.count, bound + 2)
+        // 越界一个码点：2049 个 emoji = 2049 码点（= bound + 1）。
+        let overBound = String(repeating: emoji, count: bound + 1)
+        XCTAssertEqual(overBound.unicodeScalars.count, bound + 1)
         XCTAssertThrowsError(try DecisionLogEntry.decodeAndValidate(decisionLogData(summary: overBound))) { error in
             XCTAssertEqual(
-                error as? DecisionLogEntryError, .summaryTooLong(bound + 2),
-                "报文报的必须是它据以判的那个单位：\(String(describing: error))"
+                error as? DecisionLogEntryError, .summaryTooLong(bound + 1),
+                "报文报的必须是它据以判的码点数：\(String(describing: error))"
+            )
+        }
+
+        // 组合字符：1500 个 `e`+U+0301 = 3000 码点 / 1500 字素簇——码点单位拒，字素簇单位会收。
+        let combining = "e\u{0301}"
+        let graphemeTrap = String(repeating: combining, count: 1500)
+        XCTAssertEqual(graphemeTrap.count, 1500, "字素簇数：\(graphemeTrap.count)")
+        XCTAssertEqual(graphemeTrap.unicodeScalars.count, 3000, "码点数：\(graphemeTrap.unicodeScalars.count)")
+        XCTAssertThrowsError(try DecisionLogEntry.decodeAndValidate(decisionLogData(summary: graphemeTrap))) { error in
+            XCTAssertEqual(
+                error as? DecisionLogEntryError, .summaryTooLong(3000),
+                "组合字符在码点单位下超界（字素簇单位会漏判）：\(String(describing: error))"
             )
         }
     }
