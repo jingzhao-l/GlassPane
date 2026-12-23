@@ -8,7 +8,41 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); the product 
 semantic versioning starting at `0.1.0` (pre-1.0: the surface may still move, the evidence
 contract does not).
 
-<!-- [Unreleased] 保留注释行，本轮归入 [0.15.27] -->
+<!-- [Unreleased] 保留注释行，本轮归入 [0.15.28] -->
+
+## [0.15.28] — 2026-12-23
+
+> **取 patch**：产品形状（状态文件字段、退出码集合、CLI 参数、npm 包 `bin` 声明）一条没碰。
+> 本版把 12-22 那轮已进主干、却从未切号发布的 kernel 0.1.25 追平搬进发布物，并修正
+> `SECURITY.md` 一处与自身正文相矛盾的绝对化标题。
+
+**号是怎么花的**：12-22 那轮把 `iterate-kernel` 从 0.1.24 追平到 0.1.25（commit `ca0d4db9`
++ 两处戳记补齐 `22615c88`）并修了 `hook-liveness --probe` 的误诊（`62890180`），但**没有切号发布**。
+于是主干子树前进、`v0.15.27` 的树停在 0.1.24，`harness rulers` 车道里的 `release-artifact`
+对已发布 tag 报红（split-main 与 v0.15.27 都停在 0.1.24，主干是 0.1.25）。`v0.15.27` tag 已被
+split 仓 `published-tags-immutable` ruleset 锁死，唯一出路是取新号 `0.15.28` 并发布，让
+「已发布 tag 树 == 主干子树」等式重新成立。
+
+**本版内容**：
+
+- kernel 0.1.25 追平搬进发布物：`packages/opencode/package.json` 的 `iterate-kernel` pin、
+  `bun.lock`、`contracts/kernel-pin.json`（26 份契约字节）与 `contracts/kernel-conformance.json`
+  （16 fixture 裁决）均按 `--record` 记到 0.1.25；`docs/kernel-integration.md` 的内核版本戳记同步。
+  该批字节已随 `ca0d4db9`/`22615c88` 进主干，本版只是把它推进发布物。
+- `hook-liveness --probe` 误诊修复（`62890180`）随本版发出：上游删掉插件地板文件时，探针此前把
+  「漂移」说成「测不了」（exit 2），修复后如实报漂移（exit 1，具名）。
+- `SECURITY.md` 标题修正：原「Code that comes with the repository is not executed」是一句与
+  自身正文矛盾的绝对化断言——正文已说明「config 声明的 plugin 照常加载」「仓库 config 的
+  permission 规则会合入」。改为「Code *discovered* in the repository is not executed; code its
+  config *declares* is」，并把那条边界（加载路径与上游插件机制一致、未在本仓改动）写明。
+  仅文档、零行为变化。
+- 版本线位点逐字追平 `0.15.28`：`product.json`、`packages/opencode/package.json`、`bun.lock`
+  版本头、`scripts/install.sh` 与 `docs/install.md`、`product.json.curl`、`README.md` 与
+  `README.zh-CN.md` 的 curl pin。
+
+**闸读数**：`product-surface` 6644 agreement / 0 problem @0.15.28；`kernel-pin --check`
+iterate-kernel@0.1.25（26 契约文件 + 锁完整性同号）；`kernel-conformance` 16 fixture 逐条 answered；
+`fork-diff` 4625/299/143/1708 byte-identical/edited/added/deleted，与金样一致。
 
 ## [0.15.27] — 2026-12-12
 
