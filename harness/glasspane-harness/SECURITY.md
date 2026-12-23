@@ -41,10 +41,10 @@ state root are `0700` (`packages/core/src/util/flock.ts`). So the audit trail is
 directories above it are as private as the umask makes them. Nothing in the tool surface writes
 inside the engine's state root; the binding refuses that path by design.
 
-### Code that comes with the repository is not executed
+### Code *discovered* in the repository is not executed; code its config *declares* is
 
 Opening a directory makes this product read that directory's config. It does **not** run
-plugins it finds there: a file matching `<project>/.glasspane-harness/plugin/*.ts` (or
+plugins it *finds* there: a file matching `<project>/.glasspane-harness/plugin/*.ts` (or
 `plugins/`, or the upstream `.opencode` spelling) is discovered and then refused, because
 importing it is arbitrary code execution and the process doing it holds the `gp_*`
 accessibility surface — a drive-by checkout would otherwise get both code execution and the
@@ -52,6 +52,12 @@ ability to move real apps. Set `GLASSPANE_HARNESS_TRUST_PROJECT_PLUGINS=true` fo
 you do trust the checkout, or put the plugin in your config's `plugin` list, which is a name
 somebody wrote down and is loaded as before. The refusal is logged with the count of files it
 held back; nothing about it is silent.
+
+The boundary is the file that runs, not where it lives: a plugin named in a checked-in
+project config's `plugin` array (`.glasspane-harness/glasspane-harness.json`) **does** run
+(the upstream plugin mechanism, unchanged here), and a `permission` rule a repository's own
+config sets merges into the effective policy under upstream's "closer wins" ordering.
+Reviewing a clone's config before you open it is the same due diligence as reviewing its code.
 
 ## Dependency posture
 
