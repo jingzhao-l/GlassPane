@@ -2,6 +2,67 @@
 
 一次同步一条，倒序。每条必须给出：**改动面数字**（`fork-diff` 输出）、**跑了哪些闸、结果如何**、**没跑的部分照实写没跑**。
 
+## 2026-12-23 · patch 0.15.28 —— 收口 12-22 kernel 0.1.25 追平的发布形态缺口 + SECURITY.md 标题修正
+
+### 〇、本轮性质与号是怎么花的
+
+主仓 `ci.yml` 的 `harness-rulers` 车道在开工时是红的：`release-artifact` 对已发布 `v0.15.27` 报
+「trunk 子树（0.1.25）≠ split main（0.1.24）≠ v0.15.27（0.1.24）」。根因是 12-22 那轮把
+`iterate-kernel` 从 0.1.24 追平到 0.1.25（`ca0d4db9` + `22615c88`）并修了 `hook-liveness --probe`
+误诊（`62890180`），**却没有切号发布**——主干子树前进、split main 与 tag 停在 0.1.24。`v0.15.27`
+tag 被 split 仓 `published-tags-immutable` ruleset 锁死，唯一出路是取新号 **0.15.28** 并发布。
+**取 patch**：产品形状（状态文件字段、退出码集合、CLI 参数、npm `bin` 声明）一条没碰，只把已进主干的
+kernel 追平推进发布物，并带出 SECURITY.md 一处文档修正。这是本线唯一的终态——「红在 main 上、
+判定留给下一轮」不合格。
+
+### 一、缺陷与修法（提交 `d30b3df7` 文档 + `0ca4b082` 发布）
+
+1. **SECURITY.md 的标题是一句全称否定断言，与自身正文矛盾。** 标题「Code that comes with the
+   repository is not executed」说仓库带的代码一律不执行；同节正文却写明两处反例——config 的
+   `plugin` 列表点名的插件照常加载（`plugin/index.ts:191` 的 `plugin_origins` 加载路径，与上游
+   opencode 机制**逐字节相同**、本仓未改），仓库 config 的 `permission` 规则按上游「closer wins」
+   合入生效策略（`permission/index.ts` 与上游**逐字节相同**）。这是本轮 security 审查的唯一 P1 项，
+   核到字节后判：加载行为是上游继承、非本仓回归，但**标题的断言是假的**，读者按标题理解会低估风险。
+   **修**：标题改为「Code *discovered* in the repository is not executed; code its config *declares*
+   is」，正文补一段点明这条边界（加载路径与上游一致、未在本仓改动，评审 clone 的 config 与评审其代码
+   同等重要）。**仅文档，零行为变化。** 反向控制：把标题改回全称否定、正文反例仍在，即是被本次修复的缺陷。
+2. **kernel 0.1.25 追平搬进发布物**（字节已随 `ca0d4db9`/`22615c88` 进主干，本版只推进发布物）：
+   `packages/opencode/package.json` 的 pin、`bun.lock`、`contracts/kernel-pin.json`（26 契约字节）、
+   `contracts/kernel-conformance.json`（16 fixture）、`docs/kernel-integration.md` 戳记。
+3. **`hook-liveness --probe` 误诊修复**（`62890180`）随本版发出：上游删插件地板文件时，探针此前把
+   「漂移」说成「测不了」（exit 2），修复后如实报漂移（exit 1，具名）。
+
+### 二、品牌棘轮的一次自我纠正
+
+SECURITY.md 与 CHANGELOG 的首稿各引入了 net +1 的上游血缘 token（`brand-surface` 9716→9717，棘轮只减
+不增）。两处均改词消除：CHANGELOG 把「上游 opencode 机制」改为「上游插件机制」、SECURITY 用
+`.glasspane-harness/glasspane-harness.json` 与「the upstream plugin mechanism」替掉 `opencode` 字样。
+这不是「描述它已被改掉」的先例场景（没有旧值字样要保留），是纯措辞引入，故直接改词而非 `--record`。
+改后 `brand-surface` 回到 9716（baseline 9716）。
+
+### 三、闸读数（本轮实测）
+
+- `fork-diff --check`：4625/6775 byte-identical，299 edited，143 added，1708 deleted，与金样逐字一致
+  （本轮 `--record` 只动 fileHash 与 observedAt，四桶计数不变）。
+- `tool-surface --check`：A 21.23% / B 23.76%，no growth past the recorded baseline（限外是常驻噪声）。
+- `surface-semantics --check`：0 hit / 23 file；`brand-surface --check`：lineage 9716 / 3358 file 不变。
+- `product-surface --check`：6644 agreement / 0 problem @0.15.28。
+- `hook-liveness --check`：21 hooks vs v1.18.32 no drift，bound 2/2。
+- `kernel-pin --check`：iterate-kernel@0.1.25（26 契约文件 + 锁完整性同号）；`--probe` 报 0.1.25 是 latest。
+- `kernel-conformance`：16 fixture 逐条 answered（含 `--impl` canonical 双实现同答案）。
+- fork 固定点：opencode 4 文件 216 pass / 0 fail；tui 37 pass / 0 fail；四包 typecheck rc=0。
+- `publish.ts --dry-run`：glasspane-harness@0.15.28 packs cleanly。
+- 主仓 `check-workflows --self-test`（48 case）/ `check-workflows`（5 文件）/ `check-doc-links` 全绿。
+- subtree split：`split/glasspane-harness` tree == `HEAD:harness/glasspane-harness`（04bdd6ed 逐字相等）。
+
+### 四、没跑 / 未观测（照实写）
+
+- 真模型轮次、真 TUI 会话观感、`gp_*` 对活 daemon 的证据成包真轮次：本机无交互会话驱动，属物理边界。
+- 主仓 `Harness contract (upstream opencode)` 车道红：`hook-liveness --probe` 在 `v2.6.7` 上漂移
+  （上游删掉 `packages/plugin/src/index.ts` 插件地板）＝「上游坏、冻结升级」的归因发现，不是本轮可修、
+  也不是发版阻塞（与 `harness-rulers` 是两条独立车道）。
+- musl/baseline 目标：`product.json` 只声明 `darwin-arm64`/`darwin-x64`，挂账不成立（无目标即无 lane）。
+
 ## 2026-12-22 · 纯审查轮 + 四处尺子层修复（不取号）—— 四把尺子"读不到自己最大主张"的盲区
 
 ### 〇、本轮性质与号是怎么花的
