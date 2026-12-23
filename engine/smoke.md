@@ -2263,3 +2263,19 @@ schema / daemon / mcp-shell）与 tag/Release/registry 两包全对齐 1.31.21�
   自写 Swift AX walker 压 `gp-nav-*` 切 pane 判非幻影）。本轮 Swift 测试的权威闸是 CI（有许可的 Xcode），
   本机 `swift test` 全被这道许可闸拦住。
 - **真 daemon 未触碰**：全程隔离 `--state-dir`，真 daemon `~/.glasspane/evidence` 582 条完好（`ls | wc -l` 实测）。
+
+## 2026-12-23 · 审查轮真机核对（不取号：release-artifact 按住，见 specs 台账）
+
+本轮本机 Xcode 许可已接受，`swift build` / `swift test`（1626 passed / 5 skipped / 0 failures）/
+`glasspane-settings` 产物全部能编——12-22 那格记的"CLT 编不了 settings、Xcode 许可未接受"这一轮已不复现。
+
+- **`glasspaned --state-dir <隔离根> --permissions`** → rc=0，三张可量席位 accessibility /
+  input-monitoring / screen-recording 均 `granted`，developer-tools 如实 `unverifiable`（TCC 无查询 API）；
+  它自陈 `--permissions` reads no state、点名的 root 未被咨询。真 daemon `~/.glasspane/evidence` 未触碰。
+- **面板 AX `kAXPressAction` 走查（`.p4i4_smoke.py --skip-drag`，隔离 `GLASSPANE_STATE_DIR`）**：读到面板
+  AX 树 71 个元素、横幅锚点在场。权限页三卡徽标实测「已授权」、按钮已是稳态跳转「在系统设置中查看」——
+  与 daemon `--permissions` 读数逐字一致，面板没代测、没借用；developer-tools 卡恒「未验证」，不假点亮。
+  脚本唯一的 FAIL 是它的 developerTools 子维「引导后 System Settings 成为前台」（`front=com.openai.codex`，
+  无人值守会话里 Codex 占前台）——那是脚本自己记的环境维度，**不**影响"面板如实呈现三席 granted +
+  developer-tools 未验证"这条核心诚实性断言（三张卡全 PASS）。
+- **真 daemon 未触碰**：全程隔离 `--state-dir` / `GLASSPANE_STATE_DIR`，真 daemon `~/.glasspane/evidence` 未读写。
