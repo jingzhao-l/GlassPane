@@ -7,8 +7,8 @@
     "fork": "fork-diff `added` files + authored (`+`) lines of `edited` vendored files, docs excluded; a hunk that differs only by a brand token is a rebranding and is not counted, and one deleted line excuses at most one re-added line (pairing is one-to-one, so 40 copies of a rebranded line bill 39)",
     "ratio": "surface / (engine + mcp-shell + fork)"
   },
-  "observedAt": "2026-12-22",
-  "engineLoc": 33829,
+  "observedAt": "2026-12-23",
+  "engineLoc": 33833,
   "engineFiles": 67,
   "surfaces": {
     "mcpShell": {
