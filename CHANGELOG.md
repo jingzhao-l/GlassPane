@@ -3,6 +3,38 @@
 本文件记录 GlassPane 的值得注意的变更。格式遵循 Keep a Changelog，版本号遵循 Semantic Versioning，条目按时间倒序。
 
 
+## [1.31.25] — 2026-12-24
+
+**版本判断：patch。** 四条判据一条没碰：状态文件字段没动、退出码集合没动、CLI 参数没动、
+npm 包 `bin` 声明没动。本版把 12-23 那轮**已修但未发布**的产品改动随本号发出（当时被
+`harness rulers` 的 `release-artifact` 尺子按住——内核 0.1.25 把 fork 子树推进过已发布
+不可变 tag，按纪律交给 harness 线吸收 0.1.25 之后的那一轮；harness 已于 0.15.28 收口，
+HEAD 的 `harness rulers` 实测转绿，故本线取号发布）。无对外行为面变化。
+
+### 修复
+
+- **`fix(engine)` summary 长度按码点计，追平内核 `zod .max`（一个契约两个判决）。**
+  `DecisionLogEntry` 的 summary 上限此前用 `summary.utf16.count <= 2048`，注释断言"zod 的
+  max 量 UTF-16 码元"。实测证伪：装好的 `iterate-kernel@0.1.25`（zod 4.6.7）的
+  `z.string().max(2048)` 数的是**码点**（`Array.from(value).length`）。失效模式：内核收下
+  1100 个 emoji 的 summary（1100 码点 / 2200 UTF-16 码元），Swift 按 utf16 会**错拒**；
+  1500 个组合 é（3000 码点 / 1500 字素簇）内核拒、Swift 按 utf16 拒但单位错。目前无生产
+  调用方校验账本行故潜在 P2，一旦 daemon 开始校验即变 P0（链哈希覆盖被放行的字节）。
+  修：summary 改 `unicodeScalars.count`（码点），payload 侧不改（内核 payload 用
+  `canonical.length`，与 Swift 的 `canonical.utf16.count` 同单位，正确）。
+  反向验证：换回 `summary.utf16.count` → 「1100 个 emoji」那条具名用例红；换回
+  `summary.count` → 「1500 个组合 é」那条红（两处提交 `a8fa8c4f`，测试
+  `DailyRound20261022VerdictTests`）。
+
+### 变更
+
+- **`chore(kernel)` 追平 `iterate-kernel` 0.1.24 → 0.1.25。** 内核 0.1.25 修了跨语言转录
+  分歧（summary 空白判定按 Python `isspace` 集合、summary 长度按码点计、round -0 拒绝）与
+  写路径守卫（符号链接拒绝、recipe `__proto__` 拒绝、verify/build 具码错误），并把
+  NEL/BOM 两条分歧固化进 fixture。本仓消费方同轮追平：`mcp-shell/package.json` 精确 pin +
+  嵌套 `package-lock.json`、根 `package-lock.json`（workspace 解析）。`check-kernel-corpus`
+  三腿（mirror ↔ pin ↔ 已安装包）逐字核过 0.1.25（提交 `ca0d4db9`）。
+
 ## [1.31.24] — 2026-12-22
 
 **版本判断：patch。** 四条判据一条没碰：状态文件字段没动、退出码集合没动、CLI 参数没动、

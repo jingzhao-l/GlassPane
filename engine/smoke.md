@@ -2279,3 +2279,23 @@ schema / daemon / mcp-shell）与 tag/Release/registry 两包全对齐 1.31.21�
   无人值守会话里 Codex 占前台）——那是脚本自己记的环境维度，**不**影响"面板如实呈现三席 granted +
   developer-tools 未验证"这条核心诚实性断言（三张卡全 PASS）。
 - **真 daemon 未触碰**：全程隔离 `--state-dir` / `GLASSPANE_STATE_DIR`，真 daemon `~/.glasspane/evidence` 未读写。
+
+## 2026-12-24 · 发版轮真机核对（1.31.25：把 12-23 未发布的产品修复随号发出）
+
+- **`glasspaned --state-dir <隔离根> --permissions`** → rc=0，三张可量席位 accessibility /
+  input-monitoring / screen-recording 均 `granted`，developer-tools 如实 `unverifiable`（TCC 无查询
+  API）；它自陈 `--permissions` reads no state、点名的 root 未被咨询（隔离根目录 `ls` 为空证实）。
+  真 daemon `~/.glasspane/evidence` 582 条完好（`ls | wc -l` 实测）。
+- **`glasspaned --check-developer-tools`** → 该席如实 `denied`（attach/launch 两臂 denied），`next`
+  给出 agent 可执行的人工动作（System Settings > Developer Tools 勾选后重跑本命令）；verdict 不冒充拒绝
+  之外的读数。它与 `--permissions` 对同一席的 `unverifiable` 不矛盾：前者是受限真实 lldb 探测、后者是
+  TCC 无查询 API 下的 daemon 自报，面板把两者分卡呈现（SettingsModel 的 `--check-developer-tools` 探测结果
+  单列，不冒充 hello 自报）。
+- **面板 AX `kAXPressAction` 走查**（隔离 `GLASSPANE_STATE_DIR` + `make-app.sh --skip-daemon` 隔离 app
+  副本，自写 Swift AX walker）：初始权限页 31 个 `gp-*` 元素在场；逐枚 `kAXPressAction` 压
+  `gp-nav-{updates,evidence,projects,approvals,recipes,permissions}` 全部 `ok` 且各 pane 元素数随切换
+  变化（updates 18 / evidence 6 / projects 6 / approvals 13 / recipes 10 / permissions 17 枚 pane 前缀控件），
+  证明控件非幻影、pane 真切。权限页徽标 `gp-perm-{accessibility,input-monitoring,screen-recording}-granted`
+  与 `gp-perm-developer-tools-unverifiable` 与 daemon `--permissions` 读数逐字一致——面板没代测、没借用；
+  developer-tools 卡恒「未验证」不假点亮。
+- **真 daemon 未触碰**：全程隔离 `--state-dir` / `GLASSPANE_STATE_DIR`，真 daemon `~/.glasspane/evidence` 未读写。
