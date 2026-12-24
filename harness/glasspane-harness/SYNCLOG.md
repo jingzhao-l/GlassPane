@@ -2,6 +2,99 @@
 
 一次同步一条，倒序。每条必须给出：**改动面数字**（`fork-diff` 输出）、**跑了哪些闸、结果如何**、**没跑的部分照实写没跑**。
 
+## 2026-12-24 · patch 0.15.29 —— 收口三处发布链缺陷（打包夹带上版 tarball / wrapper staged 重打目录 / hook-liveness 块注释假绿）
+
+### 〇、本轮性质与号是怎么花的
+
+无人值守每日审查（10:30 线）。两路审查（正确性 + 发布/供应链安全）各回一批发现，逐条核到字节后：
+三笔是**真缺陷**、必须修并随本号发出；security 那批 P2 判为上游继承或按设计、不改（依据见第五节）。
+本版取 patch——产品形状（状态文件字段、退出码集合、CLI 参数、npm `bin` 声明）一条没碰，三笔都是
+发布链与尺子层的诚实性修复，没有新增/删除任何分叉面文件（`fork-diff` 四桶 4625/299/143/1708 不变，
+只有既有文件的 hash 移动）。
+
+### 一、缺陷与修法（提交 `5b1c8b35` + `dab79439` + `d4dca664`，随 `f67935b6` 发布）
+
+1. **打包把上一版 tarball 夹进本版**（`5b1c8b35`）。`script/publish.ts` 的 `publish()` 在 `bun pm
+   pack` 前只删本版同名 tgz，`bun pm pack` 把整个 `dist/<name>/` 扫进包，于是上一版残留的
+   `glasspane-harness-<旧号>.tgz` 被当成员打包进本版——实测本机 `--dry-run` 产出的
+   `glasspane-harness-0.15.28.tgz` 成员里列着 `package/glasspane-harness-0.15.27.tgz`。`validateTarball`
+   当时只断言"该有的都在"，从不查"多出来的"。修：清理改枚举目录里所有 `.tgz` 逐个删（文件系统枚举，
+   不用 shell glob——斜杠星号在 `product-surface` 注释剥离器眼里是块注释开头）；新增纯函数
+   `validateNoNestedArchive`（`script/publish-shape.ts`）在 `validateTarball` 读清单后拒绝任何 `.tgz`
+   成员。固定点测试 3 条（GNU 夹带 / BSD 夹带 ⇒ 拒且点名；干净清单 ⇒ 沉默）。反向变异：改成无条件
+   `return []`，两条正向用例变红、干净用例保绿；还原后 sha 逐字核回（`de00ddcf…`），9 pass/0 fail。
+   端到端：污染态 dist 放 0.15.27.tgz，重跑 `--dry-run` 后 dist 只剩 0.15.28.tgz，新 tarball 7 成员
+   （旧 8 成员含夹带），夹带消失。
+2. **wrapper 的 staged 兜底重新打包目录**（`dab79439`，security 审查 P1）。`release.yml` 的
+   `publish-wrapper` 在直接发布被 registry 拒绝后跑 `cd dist/glasspane-harness && npm stage publish .`，
+   用 npm 的打包器重新打一遍，所有者 2FA 批准后进 registry 的是本 lane 任何闸都没读过的字节——这正是
+   平台腿早在 `npm stage publish "$tarball"`（`release.yml:1238`，"Stage the same named archive"）修掉的
+   缺陷。修：stage `publish.ts --wrapper-only` 已用 `bun pm pack` 打过、跑过全部形状门的那份
+   `${name}-${version}.tgz`，断言存在、打印其 sha256。固定点测试（`workflow-gates.test.ts` 新 describe）
+   切出真实 `publish-wrapper` 作业体，断言含 `npm stage publish "$tarball"`、不含 `npm stage publish . `。
+   反向变异：改回 `npm stage publish . `，用例变红（具名），还原后 sha 核回（`831c202f…`）。
+3. **hook-liveness 把块注释里的 trigger() 判为 live**（`d4dca664`，正确性复审 P2）。`findFireSites`
+   逐行 `stripComments`，而 `/* … */` 块注释的中间行不带标记，于是块里一行 `trigger("tool.execute.after")`
+   通过 `quoted.test`、窗口含 `trigger(`、被判 fire site，钩子继续报 live——正是这把尺子要防的恒绿。
+   修：先对整文件 `stripComments` 再按行切；`stripComments` 保留块注释换行（注释体逐字符清空、只留
+   `\n`），故 `file:line` 不漂。固定点测试（`rulers-selftest.mjs` 新控制：把参考检出真实 `chat.message`
+   派发包进 `/* */`，期望变 dead 且按名退出 1）。反向变异双向证：逐行剥离的旧实现下同一场景 `no drift`
+   / EXIT=0（盲区）；修复后 `chat.message golden=live now=dead` / EXIT=1（具名）。还原后 `hook-liveness
+   --check` 真实树仍 21 hooks / no drift / 2-of-2 bound。
+
+### 二、闸（全部在 0.15.29 树上实跑）
+
+- 六把尺子：`fork-diff` 4625/6775 相同 · 299 edited · 143 added · 1708 deleted（与金样一致）；`tool-surface`
+  面 A 21.22% / 面 B 23.80%，无增长过基线（LOC 棘轮守，crossing check 早已花掉）；`surface-semantics` 0 hit；
+  `brand-surface` 血缘 9716（基线 9716，3358 文件不变）；`product-surface` 6644 一致 / 0 问题 @0.15.29；
+  `hook-liveness` 21 hooks / no drift / 2-of-2 bound；`kernel-pin --check` 0.1.25 匹配 lock 与 26 契约字节，
+  `--probe` 0.1.25 是 published latest。
+- `kernel-conformance`：16 fixture / 1 impl 全 answered；`--impl /Volumes/Eng-Dev/iterate-skill/kernel` 两实现同答案。
+- 固定点测试：opencode 294 pass / 0 fail（6 文件，含新增 publish-shape 3 条 + workflow-gates 1 条），tui 37 pass / 0 fail。
+- `publish.ts --dry-run` @0.15.29：7 文件打包干净（无嵌套 tarball）；四包 typecheck（opencode/tui/sdk/js/plugin）全过。
+- 主仓公共闸：`check-workflows --self-test` 48 case、`check-workflows` 5 文件 clean、`check-doc-links` 无死链。
+- `rulers-selftest`：新增的块注释控制通过，全部 guard 按名报红、变异按 sha256 还原。
+
+### 三、本轮我替你做的决定 → 依据 → 回滚命令
+
+- **取 patch 0.15.29**（不 minor）：三笔都是发布链/尺子诚实性修复，产品形状零变化。回滚：无（已发号不可回收；下个号吸收）。
+- **security 审查的 P2 判为不改**（详见第四节），依据是字节：P2-2/P2-3 与 pin 上游**逐字节相同**（改它
+  就违反"共享上游不改、只测量分叉"的纪律并让 `fork-diff` 面漂移）；P2-1/P2-4/P2-5 是继承的 macOS 配置解析/
+  安装器加固取舍，落在已文档化的边界内（macOS-only、npm 通道明写"product signature: not checked on this
+  channel"）。回滚：无（未改）。
+- **split 发布是否覆盖**：见发布步骤；本轮 split main 与 tag 都是 fast-forward，无需 `--force-with-lease`。
+
+### 四、security 审查 P2 的逐条裁定（不改，附字节依据）
+
+- **P2-1 managed 配置最高信任槽仍是上游名字**（`config/managed.ts` darwin `/Library/Application Support/opencode`、
+  linux `/etc/opencode`、plist 域 `ai.opencode.managed`；仅 win32 改成了 `glasspane-harness`）。判**维持**：本产品
+  `product.json` 是 **macOS-only**（`platform.os=["darwin"]`），win32 分支是上游带过来的死代码；darwin 的 managed
+  目录与 plist 域是上游 opencode 的**继承值**，本产品在 macOS 上读上游 MDM 配置属于血缘披露（`brand-surface`
+  按基线计数豁免上游名），改路径会让"装过上游 opencode 的机器"行为分叉。真要改产品化的 MDM 域是产品边界调整
+  （要连 MDM payload、文档、brand/product 闸一起做），不是本轮的缺陷处置。
+- **P2-2 `OPENCODE_TEST_MANAGED_CONFIG_DIR` / `OPENCODE_TEST_HOME` 无 NODE_ENV 守卫**（`config/managed.ts:33`、
+  `core/src/global.ts:23`）。判**维持**：与 pin 上游**逐字节相同**（`git show v1.18.32:…` 对比确认，本仓只把
+  `process.env.X` 换成等价的 `EnvRead("X")`）。改它＝改上游 core 的 by-design 乐观假设，会涨 fork 分叉面且与
+  "共享内核/上游不是我们的代码"冲突。
+- **P2-3 环境变量 `OPENCODE_PERMISSION` / `tools` 在 managed 之后合并**（`config/config.ts:556-597`）。判**维持**：
+  合并顺序与 pin 上游**逐字节相同**（`sed -n 535,575p` 对比确认）。同上，属上游继承。
+- **P2-4 install.sh 的 `GLASSPANE_HARNESS_NPM`/`REGISTRY` 覆盖不强制 `ALLOW_UNVERIFIED`**（`scripts/install.sh:47,54`）。
+  判**维持**：这两条是文档化的 fork/mirror 覆盖旋钮，且 npm 通道的成功行**明写**"product signature: not checked on
+  this channel; integrity: npm dist.integrity vs the pinned registry"——诚实性由输出行保证，不靠隐式强制。要求覆盖时
+  连带 `ALLOW_UNVERIFIED` 会与"给 fork 用"的设计冲突。
+- **P2-5 postinstall 主通道"已校验"只等于清单名+版本**（`postinstall.mjs` 的 `installRecord` no-record 分支放行）。
+  判**维持**：该分支的边界被限制在本安装树内（`candidateDirs` 只扫本 wrapper 的 `node_modules`），攻击者需前缀写权限；
+  且 fetch 通道（`installPackage`）确实走 sha512 对 registry `dist.integrity` 的校验。文档化的主通道（npm/bun 自身装）
+  没有 install record 可读，这是 npm 的布局事实，不是本仓能补的完整性证据缺口。
+
+### 五、未观测（物理边界）
+
+- 真模型轮次、真 TUI 会话观感：**未观测**（本机无人值守、无真模型）。补它的命令：起 `glasspaned`（权限席位齐）
+  后 `gp_*` 真机走查；本轮未跑因无人在旁授系统权限。
+- split 仓 Release 的 `binaries`/`checksums` 签名 job 与 npm `publish-platform`/`publish-wrapper` 的实际跑：
+  本轮推 tag 后在 split 仓 CI 观测（见汇报收口证据）；`npm stage approve` 的 2FA 属物理边界，若 staged 则列 stage-id。
+
+
 ## 2026-12-23 · patch 0.15.28 —— 收口 12-22 kernel 0.1.25 追平的发布形态缺口 + SECURITY.md 标题修正
 
 ### 〇、本轮性质与号是怎么花的
