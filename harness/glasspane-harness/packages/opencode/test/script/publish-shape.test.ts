@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import { validatePackageIdentity } from "../../script/publish-shape"
+import { validateNoNestedArchive, validatePackageIdentity } from "../../script/publish-shape"
 
 /**
  * Fixed points for the publish lane's identity gate.
@@ -55,5 +55,48 @@ describe("what the publish lane refuses to put on the registry", () => {
   test("a version that is only missing is refused, not read as equal", () => {
     const problems = validatePackageIdentity({ manifest: { name: arm }, dirName: arm, expectedVersion: version, allowedNames: allowed })
     expect(problems.some((line) => line.includes("version"))).toBe(true)
+  })
+})
+
+/**
+ * Fixed points for the publish lane's contamination gate.
+ *
+ * `bun pm pack` sweeps the whole `dist/` directory into the archive, so a stale prior-release
+ * tarball left there is packed *into* the new one. This was measured on 0.15.28, whose archive
+ * listed a nested `package/glasspane-harness-0.15.27.tgz`. The cleanup used to remove only the
+ * current version's name and `validateTarball` only asserted required members were present, so
+ * the run printed "packs cleanly" while shipping an embedded previous release. The cases below
+ * are `tar -tvzf` listings in the two shapes a real one takes (GNU and BSD), plus the clean case
+ * that must stay silent.
+ */
+describe("what the publish lane refuses to pack into itself", () => {
+  test("a listing that carries a prior release's tarball is refused, and names the member", () => {
+    const listing = [
+      "-rwxr-xr-x  0 user  wheel     1198 Jan  1 00:00 package/package.json",
+      "-rwxr-xr-x  0 user  wheel    26205 Jan  1 00:00 package/glasspane-harness-0.15.27.tgz",
+      "-rwxr-xr-x  0 user  wheel    26019 Jan  1 00:00 package/postinstall.mjs",
+    ]
+    const problems = validateNoNestedArchive({ listing, tarball: "glasspane-harness-0.15.28.tgz" })
+    expect(problems.length).toBe(1)
+    expect(problems[0]).toContain("glasspane-harness-0.15.27.tgz")
+    expect(problems[0]).toContain("nested archive")
+  })
+
+  test("a BSD-style listing that carries a nested archive is refused the same way", () => {
+    const listing = [
+      "-rw-r--r--  0 user  wheel     1198 Jan  1 00:00 package/package.json",
+      "-rw-r--r--  0 user  wheel    54335 Jan  1 00:00 package/glasspane-harness-darwin-arm64-0.9.0.tgz",
+    ]
+    const problems = validateNoNestedArchive({ listing, tarball: "glasspane-harness-0.15.28.tgz" })
+    expect(problems.some((line) => line.includes("glasspane-harness-darwin-arm64-0.9.0.tgz"))).toBe(true)
+  })
+
+  test("a clean listing with no archive members stays silent — the detector is not a blanket refusal", () => {
+    const listing = [
+      "-rwxr-xr-x  0 user  wheel     1198 Jan  1 00:00 package/package.json",
+      "-rwxr-xr-x  0 user  wheel    20633 Jan  1 00:00 package/README.md",
+      "-rwxr-xr-x  0 user  wheel    26019 Jan  1 00:00 package/postinstall.mjs",
+    ]
+    expect(validateNoNestedArchive({ listing, tarball: "glasspane-harness-0.15.28.tgz" })).toEqual([])
   })
 })

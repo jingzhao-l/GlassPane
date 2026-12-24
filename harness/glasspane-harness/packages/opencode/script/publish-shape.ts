@@ -97,4 +97,35 @@ export function validateExecBit(input: ExecBitInput): string[] {
   return []
 }
 
+/**
+ * The contamination half of `script/publish.ts`'s tarball gate, as a pure function.
+ *
+ * A build directory accumulates the tarball of every version packed in it. `bun pm pack` sweeps
+ * the whole directory into the archive, so a stale prior-release `.tgz` sitting next to the new
+ * one is packed *into* it — measured on this repo: `glasspane-harness-0.15.28.tgz` listed a nested
+ * `package/glasspane-harness-0.15.27.tgz` among its members. The old cleanup removed only the
+ * current version's name, and `validateTarball` only asserted the members it needed were present,
+ * so a release could ship a tarball that embedded a previous release and still print "packs
+ * cleanly". This refuses any archive member that is itself an archive.
+ */
+export interface NestedArchiveInput {
+  /** The `tar -tvzf` output split into its non-empty lines. */
+  readonly listing: readonly string[]
+  /** The tarball the listing came from — named in the refusal so the reader can re-run the command. */
+  readonly tarball: string
+}
+
+export function validateNoNestedArchive(input: NestedArchiveInput): string[] {
+  const { listing, tarball } = input
+  // The last whitespace-separated token of a `tar -tvzf` line is the member path; the product's
+  // members never carry spaces, so splitting on runs of whitespace and taking the tail is exact.
+  const nested = listing
+    .map((line) => line.trim().split(/\s+/).pop() ?? "")
+    .filter((member) => member.endsWith(".tgz"))
+  if (nested.length === 0) return []
+  return [
+    `${tarball} contains ${nested.length} nested archive member(s): [${nested.join(", ")}] — a pack that swept up a previous release's tarball ships bytes that are not the package.`,
+  ]
+}
+
 export * as PublishShape from "./publish-shape"

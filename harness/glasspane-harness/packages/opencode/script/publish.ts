@@ -3,9 +3,9 @@ import { $ } from "bun"
 import pkg from "../package.json"
 import product from "../../../product.json"
 import { Script } from "@opencode-ai/script"
-import { validateExecBit, validatePackageIdentity } from "./publish-shape"
+import { validateExecBit, validateNoNestedArchive, validatePackageIdentity } from "./publish-shape"
 import { npmAnswer } from "./registry-readiness"
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "url"
@@ -79,15 +79,16 @@ async function publish(dir: string, name: string, version: string) {
   // GitHub artifact downloads can drop the executable bit, and Docker uses the
   // unpacked dist binaries directly rather than the published tarball.
   if (process.platform !== "win32") await $`chmod -R 755 .`.cwd(dir)
-  // Drop the tarball a previous pack left in this directory before making a new one. Without
-  // this the archive packs itself: measured on the first run of the check below, the second
-  // `bun pm pack` listed 8 files including `glasspane-harness-0.7.9.tgz` at mode 0, and the
-  // exec-bit assertion went red for the right reason — an artifact that is not the package.
-  // Named explicitly rather than globbed: a shell glob of the tarball pattern, written the way
-  // a shell writes it, opens a block comment as far as `product-surface.mjs`'s stripper is
-  // concerned — it then cannot see the publish lines below at all. And this script publishes
-  // one named file either way.
-  await $`rm -f ${name}-${version}.tgz`.cwd(dir)
+  // Drop every tarball a previous pack left in this directory before making a new one. Removing
+  // only `${name}-${version}.tgz` (as this used to) is not enough: `bun pm pack` sweeps the whole
+  // directory into the archive, so a *prior* release's tarball sitting here gets packed into the
+  // new one — measured on 0.15.28, whose archive listed a nested `glasspane-harness-0.15.27.tgz`.
+  // Enumerated with the filesystem, not a shell glob: a slash-star glob reads as the opening of a
+  // block comment to `product-surface.mjs`'s stripper, which then cannot see the publish lines
+  // below. `validateNoNestedArchive` in `validateTarball` is the backstop if one slips back in.
+  for (const entry of readdirSync(dir)) {
+    if (entry.endsWith(".tgz")) rmSync(path.join(dir, entry), { force: true })
+  }
   // Pack first, in both modes. `--dry-run` used to run `bun pm pack --dry-run`, which prints a
   // file list without writing one, so the assertions below could only ever read the dist
   // directory — whose modes the chmod on the line above had just forced to 0755. `bun pm pack`
@@ -192,6 +193,10 @@ async function validateTarball(dir: string, name: string, version: string, tarba
     // recorded mode, in symbolic form on both GNU and BSD tar, so the nine permission bits are
     // read off the string rather than parsed as an octal number.
     const listing = (await $`tar -tvzf ${tarball}`.text()).split("\n").filter((line) => line.length > 0)
+    // A pack that swept a stale prior-release tarball into this one ships bytes that are not the
+    // package. The cleanup in `publish()` removes every `.tgz` first, but this refuses the archive
+    // itself so a release can never print "packs cleanly" while carrying a nested archive.
+    problems.push(...validateNoNestedArchive({ listing, tarball }))
     // The exec bit of every shipped member is read through `publish-shape.ts`'s `validateExecBit`
     // — a pure function over this `listing`, so a fixture can drive the refusal (see
     // test/script/publish-exec-bit.test.ts). It used to be read by an inline `modeOf` returning

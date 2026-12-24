@@ -2,7 +2,7 @@
   "baseTag": "v1.18.32",
   "forkPath": "harness/glasspane-harness",
   "referenceClone": ".external/opencode",
-  "observedAt": "2026-12-23",
+  "observedAt": "2026-12-24",
   "refFiles": 6632,
   "counts": {
     "identical": 4625,
@@ -2835,7 +2835,7 @@
     {
       "file": "packages/opencode/script/publish.ts",
       "upstreamHash": "ac1cafff56f46e9611a9ff78aa05217d21a907ef",
-      "forkHash": "1490854e8b3d516ecacd3e17a5cccf4db53d8535"
+      "forkHash": "f4a40fd670cfa77342e1c884bd4f2320bf5f1fea"
     },
     {
       "file": "packages/opencode/src/acp/service.ts",
@@ -3946,7 +3946,7 @@
     },
     {
       "file": "packages/opencode/script/publish-shape.ts",
-      "forkHash": "a15dccbd9056616e9e39176616fc73c3cc3ab61b"
+      "forkHash": "e4efafae20a5e6f54e746f042a1cf4c318ff260d"
     },
     {
       "file": "packages/opencode/script/pull-exactness.ts",
@@ -4110,7 +4110,7 @@
     },
     {
       "file": "packages/opencode/test/script/publish-shape.test.ts",
-      "forkHash": "73112ead414cea4a7c9f153654d73473e932375c"
+      "forkHash": "7ecba5c96de72b779585dee6599d536c70f313cb"
     },
     {
       "file": "packages/opencode/test/script/pull-exactness.test.ts",
