@@ -218,27 +218,35 @@ function parseHooks(file) {
  * reports "live". The brand ruler carries the same helper for the same reason; this is the
  * fire-site side of the same discipline. `//` must not swallow `http://` — the `[^:]` lookbehind
  * keeps a URL's `//` — and block comments (slash-star to star-slash) are removed wholesale.
+ *
+ * Block comments keep their NEWLINES: a comment body is blanked character-for-character except
+ * the line breaks, so a `/* … *\/` spanning N lines still occupies N lines afterwards and any
+ * caller that maps an index back to a line number (`lineOf`) stays correct. Removing the newlines
+ * instead would slide every fire site below a block comment up by the comment's height.
  */
 function stripComments(text) {
-  return text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/[^\n]*/g, "$1")
+  return text
+    .replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, ""))
+    .replace(/(^|[^:])\/\/[^\n]*/g, "$1")
 }
 
 function findFireSites(files, name) {
   const quoted = new RegExp(`["']${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["']`, "g")
   const sites = []
   for (const file of files) {
-    const lines = readFileSync(file, "utf8").split("\n")
+    // Strip the WHOLE file before splitting into lines. Stripping per line (the old shape) left a
+    // `trigger("<name>")` that sat inside a multi-line block comment — a JSDoc example of a call
+    // that was removed — looking like a live dispatch, because a single line of a `/* … */` body
+    // carries no comment markers of its own. `stripComments` preserves newlines, so `lines[i]` is
+    // still source line i+1 and the recorded `file:line` stays where the call would have been.
+    const lines = stripComments(readFileSync(file, "utf8")).split("\n")
     for (let i = 0; i < lines.length; i++) {
-      const codeLine = stripComments(lines[i])
       quoted.lastIndex = 0
-      if (!quoted.test(codeLine)) continue
-      const window = lines
-        .slice(Math.max(0, i - 4), Math.min(lines.length, i + 2))
-        .map(stripComments)
-        .join("\n")
+      if (!quoted.test(lines[i])) continue
+      const window = lines.slice(Math.max(0, i - 4), Math.min(lines.length, i + 2)).join("\n")
       const isTrigger = /\btrigger\s*(?:\.\w+)?\s*(?:<[^()]*?>)?\s*\(/.test(window)
       const isLookup = new RegExp(`\\b(?:hooks?|plugin|p)\\s*\\[\\s*["']${name.replace(/\./g, "\\.")}["']\\s*\\]`).test(
-        codeLine,
+        lines[i],
       )
       if (isTrigger || isLookup) {
         sites.push({ file: path.relative(files.root ?? harnessRoot, file), line: i + 1 })

@@ -605,6 +605,51 @@ if (existsSync(refDir)) {
 } else {
   console.log(`note  hook-liveness commented-site NOT OBSERVED: no reference checkout at ${path.relative(repoRoot, refDir)} — the comment-stripping guard could not be driven here. This is not a pass.`)
 }
+// hook-liveness block-comment variant: the per-line comment stripper blanked a single line at a
+// time, so a `trigger("chat.message")` sitting INSIDE a multi-line `/* … */` block — a JSDoc
+// example of a removed call, or a genuine dispatch a maintainer commented out — read as a live
+// fire site: the middle lines of a block comment carry no `/*` or `*/` of their own, so stripping
+// them line-by-line left the quoted name and the `trigger(` in the ±4-line window intact. The hook
+// then stayed "live" over a call that no longer runs. The fix strips the whole file first
+// (`stripComments` now preserves newlines so line numbers still map). This control wraps the real
+// `chat.message` dispatch in a `/* … */` block and expects the hook to go dead by name; on the
+// per-line matcher it exited 0 (the blind spot). Same scratch-copy technique as the control above,
+// because the fire-site scan reads the reference checkout, not the fork tree.
+if (existsSync(refDir)) {
+  const up = JSON.parse(readFileSync(path.join(repoRoot, "harness", "upstream.json"), "utf8"))
+  const scratch = mkdtempSync(path.join(os.tmpdir(), "glasspane-harness-hookctl-block-"))
+  const started = failures.length
+  try {
+    for (const dir of up.scanDirs) cpSync(path.join(refDir, dir), path.join(scratch, dir), { recursive: true })
+    const versionRel = "packages/opencode/package.json"
+    mkdirSync(path.join(scratch, path.dirname(versionRel)), { recursive: true })
+    cpSync(path.join(refDir, versionRel), path.join(scratch, versionRel))
+    mkdirSync(path.join(scratch, path.dirname(up.hooksFile)), { recursive: true })
+    cpSync(path.join(refDir, up.hooksFile), path.join(scratch, up.hooksFile))
+    const promptRel = "packages/opencode/src/session/prompt.ts"
+    const promptAbs = path.join(scratch, promptRel)
+    const prompt = readFileSync(promptAbs, "utf8")
+    // Wrap the two opening lines of the dispatch in a `/* … */` block whose quoted-name line is a
+    // MIDDLE line (no markers of its own). That is exactly the shape the per-line stripper missed.
+    const from = '      yield* plugin.trigger(\n        "chat.message",'
+    const to = '      /*\n      yield* plugin.trigger(\n        "chat.message",\n      */'
+    const mutated = prompt.replace(from, to)
+    if (mutated === prompt) bad("hook-liveness (block comment): the mutation did not apply to the copied prompt.ts — this control proves nothing")
+    else {
+      writeFileSync(promptAbs, mutated)
+      const got = runWithEnv("harness/tools/hook-liveness.mjs", ["--check"], { HARNESS_UPSTREAM_CHECKOUT: scratch })
+      if (got.rc !== 1) bad(`hook-liveness (block comment): a dispatch inside a /* */ block is dead, not still live: exited ${got.rc}, expected 1\n${got.text.slice(0, 800)}`)
+      for (const needle of ["dead-hook set changed", "chat.message"]) {
+        if (!got.text.includes(needle)) bad(`hook-liveness (block comment): a dispatch inside a /* */ block is dead, not still live: exited ${got.rc} but never named "${needle}" — a red that does not name its rule is not a control\n${got.text.slice(0, 800)}`)
+      }
+      if (failures.length === started) ok("hook-liveness: a dispatch inside a /* */ block is dead, not still live: exit 1, named as expected")
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+} else {
+  console.log(`note  hook-liveness block-comment site NOT OBSERVED: no reference checkout at ${path.relative(repoRoot, refDir)} — the block-comment guard could not be driven here. This is not a pass.`)
+}
 // hook-liveness fork-side: the `BOUND_HOOKS` citation check must also strip comments. The fork's
 // glasspane-compaction.ts carries a doc comment that quotes the hook name it binds, and the
 // citation resolver used to match the quoted-name regex against RAW bytes, so removing the live
