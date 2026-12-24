@@ -55,6 +55,24 @@ fork 子树推进过已发布不可变 tag `v0.15.27`），按纪律"发版交�
 - CHANGELOG 1.31.25 条目（只新增 32 行、旧条目未动，`git diff --numstat` = `32 0`）。
 - 真机核对进 `engine/smoke.md`（见下）。
 
+### 三格发版实测（收口）
+
+- **主仓 main**：`40a286df`（release: 1.31.25）→ `fa9dd5e7`（本台账）；`origin/main` == HEAD == `fa9dd5e7`。
+- **tag**：`v1.31.25` 签名 tag（`git tag -s`，objecttype=tag，`git tag -v` 报 Good signature
+  from `jingzhao-l <ET_lin@outlook.com>`，主指纹 `0929EA31DF4F7429F63FC53189D88B1D043A1298`，
+  与 updater 钉的主指纹同一条），deref → `fa9dd5e7`，本地/远端 peeled ref 一致。
+- **CI**：`fa9dd5e7` 的 ci.yml run `51470651761` 十条 job 全 success（engine / macOS node suites /
+  publish gate selftest 三条 macOS 作业经多次 `rerun --failed` 抢到 runner 后转绿——macOS 容量是
+  本轮唯一基础设施阻力，非代码红）。
+- **Release**：`gh release view v1.31.25` → `isDraft=false`、`targetCommitish=fa9dd5e7`、四资产
+  （`GlassPane-1.31.25.tar.gz` + `.asc`、`SHA256SUMS-1.31.25.txt` + `.asc`）。归档自证
+  `make-release-archive --verify`：841 条目、30 条声明命令/schema 齐全、`grep -cE "(^|/)harness/"` = 0。
+- **npm**：`gh workflow run release.yml --ref v1.31.25 -f mode=dry`（run `51481599458` success）→
+  `-f mode=publish`（run `51481784862` success）。registry 回查 `--prefer-online`：
+  `glasspane-mcp@1.31.25`、`glasspane-install@1.31.25` 均 = 1.31.25，两包 `latest` 同号。
+- **端到端**：从 registry 装 `glasspane-mcp@1.31.25` 进干净前缀 → stdin `initialize` 回
+  `serverInfo: glasspane-mcp 1.31.25`；归档树含 `buildVersion = "1.31.25"` 与 `mcp-shell/dist`。
+
 ## 本机真机项（能做的做完）
 
 - `glasspaned --state-dir <隔离根> --permissions` → rc=0，三席 granted、developer-tools
