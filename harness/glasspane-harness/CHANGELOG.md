@@ -8,7 +8,41 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); the product 
 semantic versioning starting at `0.1.0` (pre-1.0: the surface may still move, the evidence
 contract does not).
 
-<!-- [Unreleased] 保留注释行，本轮归入 [0.15.28] -->
+<!-- [Unreleased] 保留注释行，本轮归入 [0.15.29] -->
+
+## [0.15.29] — 2026-12-24
+
+> **取 patch**：产品形状（状态文件字段、退出码集合、CLI 参数、npm 包 `bin` 声明）一条没碰。
+> 本版修三处发布链的缺陷——它们都会让一个**坏发布**伪装成好发布：打包把上一版 tarball 夹进本版、
+> wrapper 的 staged 兜底重新打包目录而非 stage 已校验的字节、hook-liveness 把块注释里的
+> `trigger()` 误判为 live。
+
+**本版内容**：
+
+- **打包不再夹带上版 tarball**（`5b1c8b35`）：`script/publish.ts` 的 `publish()` 在 `bun pm pack`
+  前只删本版同名 tgz，上一版残留的 `glasspane-harness-<旧号>.tgz` 会被扫进本版包——实测
+  `--dry-run` 产出的 0.15.28.tgz 成员里列着 `package/glasspane-harness-0.15.27.tgz`。改为清理
+  目录里所有 `.tgz`（文件系统枚举，不用 shell glob），并新增纯函数 `validateNoNestedArchive`
+  （`script/publish-shape.ts`）在 `validateTarball` 里拒绝任何 `.tgz` 成员。固定点测试 3 条
+  （GNU/BSD 形状夹带 ⇒ 拒且点名；干净清单 ⇒ 沉默），反向变异证能红。
+- **wrapper 的 staged 兜底 stage 已校验的具名 tarball，不再重新打包目录**（`dab79439`）：
+  `release.yml` 的 `publish-wrapper` 在直接发布被 registry 拒绝后跑 `cd dist/… && npm stage
+  publish .`，用 npm 的打包器重新打一遍，所有者 2FA 批准后进 registry 的是本 lane 任何闸都没读过的
+  字节——这正是平台腿早在 `npm stage publish "$tarball"` 修掉的缺陷。改为 stage `publish.ts
+  --wrapper-only` 已用 `bun pm pack` 打过、跑过全部形状门的那份 `${name}-${version}.tgz`，并断言
+  它存在、打印其 sha256。固定点测试（`workflow-gates.test.ts`）切出真实 `publish-wrapper` 作业体
+  断言 stage 具名 tarball、不含 `npm stage publish . `，反向变异证能红。
+- **hook-liveness 不再把块注释里的 `trigger()` 判为 live**（`d4dca664`）：`findFireSites` 逐行
+  `stripComments`，而 `/* … */` 块注释的中间行不带标记，于是块里一行 `trigger("tool.execute.after")`
+  （JSDoc 里"已删除调用"的示例，或维护者真把派发注释掉）被判为 fire site，钩子继续报 live——正是
+  这把尺子要防的恒绿。改为先对整文件 `stripComments` 再按行切；`stripComments` 保留块注释换行，
+  故 `file:line` 不漂。固定点测试（`rulers-selftest.mjs` 新控制：把参考检出真实 `chat.message`
+  派发包进 `/* */`，期望变 dead 且按名退出 1），反向变异证：逐行剥离下 exit 0（盲区），修复后
+  exit 1（具名 `dead-hook set changed` / `chat.message`）。
+
+- 版本线位点逐字追平 `0.15.29`：`product.json`（含 `install.curl` 的 `/v0.15.29/`）、
+  `packages/opencode/package.json`、`bun.lock` 版本头、`scripts/install.sh`、`docs/install.md`、
+  `README.md`/`README.zh-CN.md` 的 curl 行；`product-surface` 6644 条一致 / 0 问题。
 
 ## [0.15.28] — 2026-12-23
 
