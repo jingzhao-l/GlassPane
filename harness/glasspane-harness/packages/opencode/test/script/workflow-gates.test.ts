@@ -717,6 +717,30 @@ describe("the platform lane publishes the archive its pack gate read", () => {
   })
 })
 
+describe("the wrapper lane stages the archive its pack gate read, never the directory", () => {
+  // The platform lane was fixed to stage the named `$tarball` (the describe above), but the
+  // wrapper lane's staged fallback kept `cd dist/glasspane-harness && npm stage publish .` — npm's
+  // packer re-packing the directory. The owner's 2FA approval then ships bytes no gate in this
+  // lane ever read, which is exactly the defect the platform lane's own comment says must not
+  // recur. This reads the real `publish-wrapper` job; it reddens if the wrapper fallback ever
+  // goes back to staging `.`.
+  async function wrapperJob(): Promise<string> {
+    const text = await Bun.file(path.join(REAL_ROOT, ".github/workflows/release.yml")).text()
+    const start = text.indexOf("  publish-wrapper:")
+    const end = text.indexOf("\n  verify-published:", start)
+    expect(start).toBeGreaterThan(-1)
+    expect(end).toBeGreaterThan(start)
+    return text.slice(start, end)
+  }
+
+  test("the wrapper's staged fallback stages the named tarball, not the directory", async () => {
+    const job = await wrapperJob()
+    expect(job).toContain('npm stage publish "$tarball"')
+    expect(job).not.toContain("npm stage publish . ")
+    expect(job).toContain("staging the validated wrapper archive itself")
+  })
+})
+
 describe("the release goes public only behind an installer-shaped verification", () => {
   // Before this repair, the strongest evidence between `checksums` and `gh release edit
   // --draft=false` was `[ -s x.asc ]` — "a file landed", never a `gpg --verify` round trip — and

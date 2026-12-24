@@ -1387,11 +1387,25 @@ jobs:
           if [ "$rc" -ne 0 ]; then
             if grep -qiE "staged publishing|only allowed through (the )?oidc|trusted publisher|publishing directly is not allowed" "$log"; then
               echo "::notice::the registry refused a direct publish of the wrapper — staging instead"
-              cd dist/glasspane-harness
+              # Stage the same named archive publish.ts already packed and validated, not the
+              # directory. `npm stage publish .` re-packs with npm's packer, so the owner's 2FA
+              # approval would ship bytes no gate in this lane ever read — the same defect the
+              # platform lane fixed at its own fallback (search "Stage the same named archive").
+              # publish.ts:96 produced `dist/glasspane-harness/${name}-${version}.tgz` with `bun pm
+              # pack` and ran the pack gates on it before attempting the direct publish, so it is
+              # on disk here.
+              ver="$(node -p "JSON.parse(require('fs').readFileSync('../../product.json','utf8')).version")"
+              name="$(node -p "require('./dist/glasspane-harness/package.json').name")"
+              tarball="dist/glasspane-harness/$name-$ver.tgz"
+              if [ ! -f "$tarball" ]; then
+                echo "::error::no $tarball — publish.ts validated a wrapper the pack gates never read, so there is nothing to stage"
+                exit 1
+              fi
+              echo "staging the validated wrapper archive itself: $tarball (sha256=$(shasum -a 256 "$tarball" | awk '{print $1}') — the same file script/publish.ts --wrapper-only ran the pack gates on)"
               # Pinned for the same reason as the platform lane: the fallback must not let an
               # ambient `.npmrc`/`npm_config_registry` decide where the wrapper's bytes land.
               reg="$(node -p "JSON.parse(require('fs').readFileSync('../../product.json','utf8')).registry")"
-              npm stage publish . --provenance --registry "$reg"
+              npm stage publish "$tarball" --provenance --registry "$reg"
               echo "::error::the wrapper is STAGED, NOT PUBLISHED — it is waiting for the owner's 2FA approval"
               echo "STAGED, NOT PUBLISHED: the wrapper is waiting for owner approval."
               echo "::error::run 'npm stage list' and approve it; this job must not end green while nothing is installable"
