@@ -18,19 +18,27 @@ const PLIST_META = new Set([
   "_manualProfile",
 ])
 
-function systemManagedConfigDir(): string {
-  switch (process.platform) {
+function systemManagedConfigDir(platform: NodeJS.Platform = process.platform): string {
+  switch (platform) {
     case "darwin":
-      return "/Library/Application Support/opencode"
+      return "/Library/Application Support/glasspane-harness"
     case "win32":
       return path.join(process.env.ProgramData || "C:\\ProgramData", "glasspane-harness")
     default:
-      return "/etc/opencode"
+      return "/etc/glasspane-harness"
   }
 }
 
 export function managedConfigDir() {
   return EnvRead("OPENCODE_TEST_MANAGED_CONFIG_DIR") || systemManagedConfigDir()
+}
+
+// Exposed for the fixed-point test that pins the managed dir to the product name on every
+// platform: Windows was rebranded to `glasspane-harness` in an earlier edit but macOS and Linux
+// were left on the upstream `opencode` directory, so the product owned its org-controlled config
+// dir on one platform and not the others. A single-platform test would only cover the host.
+export function managedConfigDirForPlatform(platform: NodeJS.Platform): string {
+  return systemManagedConfigDir(platform)
 }
 
 export function parseManagedPlist(json: string): string {

@@ -367,7 +367,7 @@ function installPackage(name) {
     }
     const result = childProcess.spawnSync(
       "npm",
-      ["install", "--ignore-scripts", "--no-save", "--loglevel=error", "--prefix", temp, tarballPath],
+      ["install", "--ignore-scripts", "--no-save", "--loglevel=error", "--prefix", temp, "--registry", REGISTRY, tarballPath],
       { stdio: "inherit", windowsHide: true },
     )
     if (result.status !== 0) return

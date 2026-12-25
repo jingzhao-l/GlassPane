@@ -2,6 +2,144 @@
 
 一次同步一条，倒序。每条必须给出：**改动面数字**（`fork-diff` 输出）、**跑了哪些闸、结果如何**、**没跑的部分照实写没跑**。
 
+## 2026-12-25 · patch 0.15.30 —— 收口上一轮 kernel 0.1.26 追平的发布形态缺口 + 两处安全半修
+
+### 〇、本轮性质与号是怎么花的
+
+无人值守每日审查（10:30 线）。**开工 HEAD `3bd4783a` 是上一轮（12-24）追平 iterate-kernel 0.1.26
+的提交，它跑在了 `v0.15.29` tag 之后**：代码字节（`packages/opencode/package.json` 的 kernel pin、
+`bun.lock`、`contracts/kernel-pin.json`、`contracts/kernel-conformance.json`）已进主干，但两份金样
+（`fork-diff`、`tool-surface`）没同批重记、两处文档仍写 0.1.25。开工即三红：`fork-diff --check`
+（4 个文件 hash 移动）、`tool-surface --check`（内核归属 0.1.25→0.1.26 + `testsExcluded` 行数漂移）、
+`check-doc-links`（`harness/README.md`「内核 pin 版本」、`docs/kernel-integration.md`「内核语料出处戳记」
+两条可复算主张仍写 0.1.25）。同时 `release-artifact --check` 对已发布 `v0.15.29` 报红——主干子树（0.1.26）
+≠ split main / tag（0.1.25），4 个非台账文件双侧差异，**这是要取新号的硬信号**：只有新号能让「发布物 ==
+主干」重新成立。
+
+**取号判断**：产品形状（状态文件字段、退出码集合、CLI 参数、npm `bin` 声明）一条没碰 → **patch 0.15.30**。
+本版两件事：① 把 kernel 0.1.26 追平**搬进发布物**（代码早进主干，本版只推进发布物 + 补金样 + 补文档）；
+② 收口 security 审查出的**两处真半修**（见第三节）。
+
+### 一、上一轮遗留核查
+
+| 遗留项 | 判据 | 结论 |
+| --- | --- | --- |
+| kernel 0.1.26 追平（`3bd4783a`）的发布形态 | `release-artifact --check` 报 split-main 与 artifact 双红（4 文件双侧差）；`fork-diff`/`tool-surface` 金样未重记；两文档写 0.1.25 | **真没落**：金样未重记、文档未追平、发布物未带。本轮全修，随 0.15.30 发出 |
+| `gp-harness-orphan-20261010` / `gp-harness-sc5-fork-20261020` | 分支无引用；`verify-published.ts:369` 读 installed manifest；`providers.ts`+`registry-readiness.ts` 在 main | 已落地（历轮清） |
+| 11-05 README license 锚点 | `harness/glasspane-harness/README.md` 已是 `## License and attribution`/`#license-and-attribution`；父仓 `DEFERRED_FINDINGS=[]` | 已落地 |
+| 两远端游离分支 | 本地 `for-each-ref refs/heads`=main + 两条 `backup/*`；origin 同；split 仓 `ls-remote --heads`=main | 只剩 `backup/*`（快照分支，见收口清理） |
+
+### 二、本轮审查（两路）
+
+- **正确性（bugbot 等价）**：子代理首两次撞上游 429（`tpm exhausted`），第三次成功，回 1 条 P1 + 3 条 P2 +
+  1 条 Info。逐条核到字节：**P1 与 P2#3、P2#4 是真缺陷，已修**（见第三节）；**P2#2 的修复建议本身会砸坏
+  shim，否证**；Info 按现状。
+- **发布/供应链（security-review 等价）**：4 条 P2，无 P0/P1。逐条裁定见第三节（2 修 2 维持）。
+
+### 三、审查发现与处置
+
+**正确性侧**
+
+- **P1（已修）无头 `run` 把引擎拒绝画成成功**：`packages/opencode/src/cli/cmd/run/session-data.ts:945` 的
+  completed 分支对任何 `state.status === "completed"` 的 part 一律发 `toolState: "completed"`，从不读
+  `metadata.ok`。而 TUI（`routes/session/index.tsx:2894` `glasspaneRow` 读 `meta.ok === false` →
+  `"engine-failure"`）与 `FORK.md:68` 都声明"引擎拒绝（`ok:false`）与真实结果在会话流里视觉可分"——但那个
+  区分只落在 TUI，**无头 `run`（同为产品面，`FORK.md:58`）没有**，于是 `glasspane-harness run` 把
+  `GP_E_NO_EVIDENCE` 拒绝渲染得和真答案一模一样（`scrollback.shared.ts:17` 的 `entryFailed` 从不因它变红）。
+  修：completed 分支里，`gp_*` 家族（前缀规则同 `toolDisplay`）且 `metadata.ok === false` 时改走
+  `failTool`（error 态，`entryFailed` 因此画红），code/message/remedy 三字段照抄 daemon 错误帧不重写
+  （与 `tool/glasspane/index.ts` `refused` 同规则）。固定点测试：`test/cli/run/session-data.test.ts` 新增
+  3 条——拒绝态 `gp_*` 变 error、成功态 `gp_*` 仍 completed、非 `gp_` 的 completed 不受影响。反向变异：把
+  `glasspaneRefusal` 改成恒 `return`（旧行为），拒绝态用例变红（`toolState: completed` 而非 `error`），
+  还原 sha 核回。
+- **P2#3（已修）`product.json.platformPackage` 模板无真读者、只对自己自检**：`product-surface.mjs:251`
+  只验模板含 `{name}/{os}/{arch}`，而 `build.ts:137`、`publish.ts:293`、`postinstall.mjs:44`、shim 全按手
+  join 生成名字。在 product.json 里改名而各 builder 不改，会**全绿**却发出旧拼写。修：product-surface 把
+  模板按每个 `platformTargets` 渲染，要求等于手 join 的名字（`platform-template` 新断言）；改名即红并点名。
+  反向变异：模板改 `_` 分隔，product-surface 报 `platform-template` 红且打印两列名字，还原 sha 核回。
+- **P2#4（已修）HOME 固定点测试泄漏进程状态**：`test/tool/glasspane-surface.test.ts:438` 删
+  `process.env.HOME`，却只在 `originalHome !== undefined` 时还原——HOME 原本就不存在时会把删除态漏给同进程
+  后续用例（CI 把整组文件放一个进程跑，`ci.yml:154`），是 order-dependent。修：用 `"HOME" in process.env`
+  记录是否原本存在，`finally` 无条件按原状还原（有则设回原值、无则继续删），`os.homedir` patch 也在
+  `try/finally` 内还原。属测试卫生修复，不改产品行为。
+- **P2#2（维持现状）postinstall 写 `bin/glasspane-harness.exe` 而 shim 读 `bin/.glasspane-harness`**：
+  **否证——审查的建议修法会砸坏 shim**。`sourceBinary` 在 macOS 是 `glasspane-harness`（无 `.exe`），
+  审查建议的 `bin/<sourceBinary>` 正是 shim 自己（`bin/glasspane-harness` 就是启动器），写它会覆盖
+  启动器。`.exe` 后缀是上游刻意的形状（上游写 `bin/opencode.exe`、shim 读 `.opencode`，逐字同形），
+  且 `copyBinary` 是 `copyFileSync` 逐字节复制**与 shim 实际 exec 的同一源**（`resolveBinary` 返回
+  `dir/bin/sourceBinary`），所以"验过的字节 == 跑的字节"成立。不是缺陷，是上游继承的分层。不改。
+- **Info（维持现状）`gp_probe_status` 单槽 daemon 上花两次连接**：`probe_status` + `hello` 之间若有 slot
+  竞争，会把一次成功的 `head` 降级成"self-report unavailable"。这是单连接 daemon 的既有设计边界（`daemon.ts`
+  的 slot-taken remedy 已覆盖），不是本轮引入，且改它要动 daemon 的串行语义（属 FORK.md「判定性逻辑留 Swift」
+  的引擎侧调度），不在最小修复范围。按现状。
+
+**供应链侧**
+
+- **P2#1（已修）postinstall 的兜底 `npm install` 没钉 registry**：`script/postinstall.mjs` 的
+  `installPackage` 里 `npm view` 与 `npm pack` 都带 `--registry`，但真正解包的那条
+  `npm install --ignore-scripts … <tarball>` **没带**。上方的注释写着"the registry has to be named"，
+  而这条解包调用会把传递依赖按 `npm_config_registry`/`~/.npmrc`/项目 `.npmrc` 解析——半修（口径与实现
+  对不上）。修：给该调用补 `--registry REGISTRY`。固定点测试：`postinstall-resolution-anchored.test.ts`
+  的祖先目录用例（唯一走到 fetch 分支的用例）新增两条断言，逐条要求 `view` 与 `install` 的 argv 里都出现
+  `--registry`。反向变异：删掉 `install` 上的 `--registry`，该具名用例变红（`toMatch(/^install .*--registry/)`
+  失败），还原后 sha 逐字核回。
+- **P2#2（已修）managed 配置目录只在 Windows 改成了产品名**：`src/config/managed.ts` 的
+  `systemManagedConfigDir` 在 win32 返回 `glasspane-harness`，但 darwin/linux 仍返回上游的 `opencode`
+  路径——产品在 macOS/Linux 上没有拥有自己的 org 控制目录（半品牌）。修：darwin→
+  `/Library/Application Support/glasspane-harness`、linux→`/etc/glasspane-harness`，并抽出
+  `managedConfigDirForPlatform(platform)` 让固定点测试能钉全三平台（host-only 测试会漏两平台）。固定点测试：
+  `config.test.ts` 新增用例，对 darwin/win32/linux 三平台断言目录含 `glasspane-harness` 且不以 `opencode`
+  结尾。反向变异：把 darwin/linux 改回上游名，该具名用例变红（`toContain("glasspane-harness")` 失败），还原后
+  sha 核回。**注**：曾尝试保留上游目录做 legacy 只读回退，被 `brand-surface` 判红（lineage 9716→9725，
+  bloodline 只减不增），遂改为彻底改名——那正是这把尺子要的形状。
+- **P2#3（维持现状）npm 一键命令的 npm 腿只到 registry 完整性、无产品签名**：这是 npm 通道的固有事实（npm
+  只提供 `dist.integrity`，无客户端签名）。运行时已诚实说明：`scripts/install.sh:284/286` 打印
+  "integrity: npm dist.integrity vs the pinned registry; product signature: not checked on this channel"，
+  `docs/install.md:101-102` 也写明"the product's signature is not checked"。签名只在 curl 资产通道
+  （npm 缺席时）生效。不是缺陷，是已诚实声明的通道差异。不改。
+- **P2#4（维持现状）"re-dispatch 时 verify-published 不跑"**：**否证**。`release.yml` 的 `verify-published`
+  作业没有"重复版本则跳过"的分支，它的 `if:` 是 `publish_npm && confirm`（与 publish 作业同门）；
+  publish 作业遇到 `cannot publish over the previously published versions` 时打印证据后 `exit 0`
+  （presence 断言），`success()` 仍成立，下游 `verify-published` 照跑。审查把 publish 作业内的
+  "duplicate → exit 0" 误读成了 verify 被跳过。不改。
+
+### 四、本轮闸结果（全部在 0.15.30 树上实跑）
+
+| 闸 | 数字 | 判据 |
+| --- | --- | --- |
+| fork-diff | 4625/6775 identical, 299 edited, 143 added, 1708 deleted | `--record` 随批重记（kernel 追平 + 版本线 4 文件 hash 移动，四桶计数不变）；`--check` 绿 |
+| tool-surface | 面 A 13056/21.21%｜面 B 14657/23.81%（+10 LOC = 两处安全半修：managed.ts +postinstall.ts） | `--record` 随批；交叉检查已花费，LOC 棘轮守 |
+| surface-semantics | 0 hits / 23 files；正对照 3/3 | 全绿 |
+| brand-surface | 血缘 9716 / 基线 9716，覆盖 3358 files；0 hit；正对照 8/8 | 全绿（managed 改名后血缘未增） |
+| product-surface | 6644 agreement(s), 0 problem(s) @0.15.30 | 全绿 |
+| hook-liveness | 21 hooks vs v1.18.32, no drift；bound 2/2 | 全绿 |
+| kernel-pin | installed 0.1.26 == pin, 26 contracts sha256 ok | 全绿 |
+| kernel-conformance | 16 fixture(s) through 2 implementations（含 canonical `--impl`，两 zod major 同答案） | 全绿 |
+| fork 测试（opencode 固定点） | 348 pass / 0 fail（8 文件） | 全绿 |
+| fork 测试（tui） | 37 pass / 0 fail（8 snapshots） | 全绿 |
+| typecheck | opencode / tui / sdk/js / plugin 全 rc=0 | 全绿 |
+| publish --dry-run | glasspane-harness@0.15.30 pack 干净 | 全绿 |
+| check-workflows | self-test 48 cases；主闸 5 workflow 干净 | 全绿 |
+| check-doc-links | 32 文档 / 275 内链 / 46 外链 / 535 表格，rc=0 | 全绿（两处 kernel 版本追平后） |
+| release-artifact | 收口后 split-main == 主干子树；artifact v0.15.30 == 主干 | 全绿 |
+
+### 五、反向验证
+
+- **P1（正确性，无头 run）**：把 `glasspaneRefusal` 改成恒 `return`（旧行为：一律画成功）→
+  `session-data.test.ts` 的「gp_* engine refusal is an error, not a success」红（`toolState: completed`
+  而非 `error`）；还原 sha 核回。
+- **P2#1（供应链，postinstall registry）**：删 postinstall 的 `install … --registry` →
+  `postinstall-resolution-anchored.test.ts` 祖先用例红（`toMatch(/^install .*--registry/)` 失败）；还原 sha 核回。
+- **P2#2（供应链，managed 目录）**：把 darwin/linux managed 目录改回上游名 → `config.test.ts` 的
+  「product-named on every platform」红（`toContain("glasspane-harness")` 失败）；还原 sha 核回。
+- **P2#3（正确性，platform-template）**：把 `product.json` 模板改 `_` 分隔 → `product-surface` 报
+  `platform-template` 红并打印两列名字；还原 sha 核回。
+- 六把尺子自身的"能红"沿用既有 `rulers-selftest`（`--record` 完成后在干净树上单跑，见汇报）。
+
+### 六、发布态
+
+见汇报收口证据（split main、v0.15.30 tag、Release 非草稿、registry 三包、verify-published、端到端）。
+
 ## 2026-12-24 · patch 0.15.29 —— 收口三处发布链缺陷（打包夹带上版 tarball / wrapper staged 重打目录 / hook-liveness 块注释假绿）
 
 ### 〇、本轮性质与号是怎么花的

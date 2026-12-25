@@ -436,6 +436,25 @@ it.effect("a legacy-only managed dir is still read (compat must not be dropped t
   }),
 )
 
+// Fixed point for the DIRECTORY half of the managed-config rebrand. The file-name half is covered
+// above (product `glasspane-harness.json(c)` beats a stale legacy-named `*.json(c)` in the same
+// dir), and the override path is exercised by the two managed tests just above (they set the
+// override and read config through it). The path half is a separate fact: an earlier edit renamed
+// the Windows managed dir to the product name but left the macOS/Linux dirs on upstream's
+// directory, so the product owned its org-controlled config dir on one platform and not the
+// others. This pins all three platforms to the product name — a host-only test would miss two.
+it.effect("the managed config dir is product-named on every platform", () =>
+  Effect.sync(() => {
+    for (const platform of ["darwin", "win32", "linux"] as const) {
+      const dir = ConfigManaged.managedConfigDirForPlatform(platform)
+      expect(dir).toContain("glasspane-harness")
+      // Upstream's dir name must not survive on any platform: it as a path component is exactly
+      // what the rebrand removed.
+      expect(dir).not.toMatch(/(^|[\\/])opencode$/)
+    }
+  }),
+)
+
 it.instance(
   "loads JSON config file",
   Effect.gen(function* () {

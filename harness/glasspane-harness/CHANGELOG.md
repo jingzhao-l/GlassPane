@@ -8,7 +8,55 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); the product 
 semantic versioning starting at `0.1.0` (pre-1.0: the surface may still move, the evidence
 contract does not).
 
-<!-- [Unreleased] 保留注释行，本轮归入 [0.15.29] -->
+<!-- [Unreleased] 保留注释行，本轮归入 [0.15.30] -->
+
+## [0.15.30] — 2026-12-25
+
+> **取 patch**：产品形状（状态文件字段、退出码集合、CLI 参数、npm 包 `bin` 声明）一条没碰。
+> 本版三件事：① 把 `iterate-kernel` 0.1.26 追平搬进发布物，并收口上一轮追平留下的发布形态缺口——两份
+> 金样与两处文档仍停在 0.1.25（尺子与文档各报一次红）；② 修正确性审查报的**无头 `run` 把引擎拒绝画成
+> 成功**（半修：区分只落在 TUI，产品面另一半 `run` 没有）；③ 修供应链审查报的两处半修（postinstall 兜底
+> `npm install` 未钉 registry、managed 配置目录只在 Windows 用了产品名）。内核改动本身是**码点计数**修复：
+> 含星平面字符的 `summary`/`payload` 过去按 UTF-16 码元计数，TS 与 Python 两侧对同一 evidence pack 会得出
+> 不同结论，而 `summary` 是哈希进 decision-log 的字段。
+
+**本版内容**：
+
+- **`iterate-kernel` 0.1.26 追平搬进发布物**（代码字节随 `3bd4783a` 早已进主干，本版只推进发布物）：
+  `packages/opencode/package.json` 的 `iterate-kernel` pin、`bun.lock` 解析、`contracts/kernel-pin.json`
+  的 provenance（26 份语料 + lock integrity）、`contracts/kernel-conformance.json` 的 16 例 golden
+  均记到 0.1.26。**取号理由**：主干子树（0.1.26）≠ split main / `v0.15.29`（0.1.25），
+  `release-artifact` 对已发布 tag 报红（4 个非台账文件双侧差异），只有新号能让「发布物 == 主干」重新成立。
+- **两份金样与两处文档补记/追平 0.1.26**：`fork-diff` 金样（kernel 追平 + 版本线的既有文件 hash 移动）、
+  `tool-surface` 金样（内核归属 0.1.25→0.1.26 + `testsExcluded` 行数移动，测试不计入 surface A/B）。
+  文档侧 `harness/README.md`（「内核 pin 版本」）与 `docs/kernel-integration.md`（「内核语料出处戳记」）
+  由 `check-doc-links.mjs` 的两条可复算主张抓到仍写 0.1.25，一并追平 0.1.26。
+- **无头 `run` 不再把引擎拒绝画成成功**（正确性审查 P1）：`packages/opencode/src/cli/cmd/run/session-data.ts`
+  的 completed 分支对任何 `completed` part 一律发 `toolState: "completed"`，从不读 `metadata.ok`。TUI
+  （`glasspaneRow` 读 `meta.ok === false` → `engine-failure`）与 `FORK.md:68` 都声明「引擎拒绝与真实结果
+  视觉可分」，但那区分只落在 TUI，无头 `run`（同为产品面，`FORK.md:58`）把 `GP_E_NO_EVIDENCE` 拒绝渲染
+  得和真答案一样。修：`gp_*` 家族且 `metadata.ok === false` 的 completed part 改走 error 态
+  （`entryFailed` 因此画红），code/message/remedy 照抄 daemon 错误帧。固定点测试 3 条（拒绝态/成功态/非
+  `gp_` 各一），反向变异证能红。
+- **postinstall 兜底 `npm install` 钉 registry**（供应链 P2）：`script/postinstall.mjs` 的 `installPackage`
+  里 `view`/`pack` 都带 `--registry`，真正解包的 `install` 却没带——上方注释写着"the registry has to be
+  named"，实现没跟上（半修）。补 `--registry REGISTRY`；固定点测试逐条断言 `view` 与 `install` 的 argv
+  都含 `--registry`，反向变异证能红。
+- **managed 配置目录在三平台都用产品名**（供应链 P2）：`src/config/managed.ts` 的 Windows 目录已是
+  `glasspane-harness`，但 macOS/Linux 仍是上游 `opencode` 路径——产品只在一个平台拥有自己的 org 控制目录。
+  改为三平台统一产品名（darwin `/Library/Application Support/glasspane-harness`、linux `/etc/glasspane-harness`），
+  抽 `managedConfigDirForPlatform` 让固定点测试钉全三平台。反向变异证能红。（保留上游目录做 legacy 只读
+  回退会涨 `brand-surface` 血缘，被那把尺子判红，故彻底改名。）
+- **`product-surface` 交叉核对平台包名模板**（正确性 P2）：`platformPackage` 模板此前只对自己自检（含
+  `{name}/{os}/{arch}`），而 build/publish/postinstall/shim 各按手 join 生成名字——改模板不改 builder 会
+  全绿却发旧拼写。新增断言：模板按每个 `platformTargets` 渲染必须等于手 join 的名字。反向变异证能红。
+- **HOME 固定点测试不再泄漏进程状态**（正确性 P2，测试卫生）：`glasspane-surface.test.ts` 删
+  `process.env.HOME` 后只在原本存在时还原，HOME 原本缺失时会把删除态漏给同进程后续用例（CI 一个进程跑整组
+  文件，order-dependent）。改为无条件按原状还原。
+
+- 版本线位点逐字追平 `0.15.30`：`product.json`（含 `install.curl` 的 `/v0.15.30/`）、
+  `packages/opencode/package.json`、`bun.lock` 版本头、`scripts/install.sh`、`docs/install.md`、
+  `README.md`/`README.zh-CN.md` 的 curl 行；`product-surface` 6645 条一致 / 0 问题。
 
 ## [0.15.29] — 2026-12-24
 

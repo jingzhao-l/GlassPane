@@ -2,11 +2,11 @@
   "baseTag": "v1.18.32",
   "forkPath": "harness/glasspane-harness",
   "referenceClone": ".external/opencode",
-  "observedAt": "2026-12-24",
+  "observedAt": "2026-12-25",
   "refFiles": 6632,
   "counts": {
-    "identical": 4625,
-    "edited": 299,
+    "identical": 4623,
+    "edited": 301,
     "added": 143,
     "deleted": 1708
   },
@@ -165,6 +165,7 @@
     "packages/opencode/src/cli/cmd/run/demo.ts",
     "packages/opencode/src/cli/cmd/run/footer.command.tsx",
     "packages/opencode/src/cli/cmd/run/runtime.ts",
+    "packages/opencode/src/cli/cmd/run/session-data.ts",
     "packages/opencode/src/cli/cmd/run/trace.ts",
     "packages/opencode/src/cli/cmd/serve.ts",
     "packages/opencode/src/cli/cmd/tui.ts",
@@ -222,6 +223,7 @@
     "packages/opencode/test/cli/error.test.ts",
     "packages/opencode/test/cli/help/__snapshots__/help-snapshots.test.ts.snap",
     "packages/opencode/test/cli/import.test.ts",
+    "packages/opencode/test/cli/run/session-data.test.ts",
     "packages/opencode/test/config/config.test.ts",
     "packages/opencode/test/config/v2-compat.test.ts",
     "packages/opencode/test/fixture/config.ts",
@@ -2200,7 +2202,7 @@
     {
       "file": "bun.lock",
       "upstreamHash": "7b1f4b0e90c6b7c4269e9c2ff13b893ed2200f5c",
-      "forkHash": "d166e045c88abcc118ef97768a4cca46b9cce3b7"
+      "forkHash": "9322b44fedd201e7e45a016bd8bdc94dc2b425ee"
     },
     {
       "file": "bunfig.toml",
@@ -2815,7 +2817,7 @@
     {
       "file": "packages/opencode/package.json",
       "upstreamHash": "3a44b8729b9f8eec7fbeffcd12fac65701327f5e",
-      "forkHash": "b40aa9042a65939d04793c2c9b598bf0a0f573de"
+      "forkHash": "5770058a1a0496b13405987ccd9149d67eff285f"
     },
     {
       "file": "packages/opencode/script/build.ts",
@@ -2830,7 +2832,7 @@
     {
       "file": "packages/opencode/script/postinstall.mjs",
       "upstreamHash": "fa303b746b8c585561986f8399e4a038f1bd507c",
-      "forkHash": "5f00df9feec021e166bb9e491afe07fed882584e"
+      "forkHash": "3d5b95119e56f53b4399d4ed10805e1b7efa6f23"
     },
     {
       "file": "packages/opencode/script/publish.ts",
@@ -2928,6 +2930,11 @@
       "forkHash": "2c05c81830c5fd449cd027c134ff80feeb8ecabb"
     },
     {
+      "file": "packages/opencode/src/cli/cmd/run/session-data.ts",
+      "upstreamHash": "03951ec4c9e1ab8bc869091cf73b61cfcd2846ac",
+      "forkHash": "915d59a60e61352ee063a49b54c5cde70ddc8d46"
+    },
+    {
       "file": "packages/opencode/src/cli/cmd/run/trace.ts",
       "upstreamHash": "5ed220393b6b13aed0328db4ea5f89066c5717da",
       "forkHash": "64e4199158e214e068c08c03d2839b50c65fb9bd"
@@ -2975,7 +2982,7 @@
     {
       "file": "packages/opencode/src/config/managed.ts",
       "upstreamHash": "877d30aaa55cac2d1d7df17b473a85587c044f55",
-      "forkHash": "88a6c65219d70d02571007a13bd004cba9655ee1"
+      "forkHash": "e12bc480b8c4073ac0f0079f3df9693df907d8af"
     },
     {
       "file": "packages/opencode/src/config/paths.ts",
@@ -3213,9 +3220,14 @@
       "forkHash": "796b509b0d421a74f46a08825bc0349ba0bc9f8f"
     },
     {
+      "file": "packages/opencode/test/cli/run/session-data.test.ts",
+      "upstreamHash": "b685fb679f306238c4a733e1bddfdde786be88da",
+      "forkHash": "1faacbadc48fabd715c4c9ab9e9a779dad27cb82"
+    },
+    {
       "file": "packages/opencode/test/config/config.test.ts",
       "upstreamHash": "8d5baede50fdb357619c6564942047eabc84275a",
-      "forkHash": "885522c0bda66ad0faefe9fe90da20eaa089469b"
+      "forkHash": "f28745b25cf5d0628643a03fa28dadc83cd828e6"
     },
     {
       "file": "packages/opencode/test/config/v2-compat.test.ts",
@@ -3610,7 +3622,7 @@
     {
       "file": "README.md",
       "upstreamHash": "b5a4c8ddd9794e8c20bd287603bfa0c336522796",
-      "forkHash": "7354e347531e3d5ee05dae03d591bcde69f7ec89"
+      "forkHash": "ebb5f6a0a725dffbc4eafb3232ad34061a6379bb"
     },
     {
       "file": "script/beta.ts",
@@ -3842,7 +3854,7 @@
     },
     {
       "file": "CHANGELOG.md",
-      "forkHash": "3914871b57d5fc0a571ea47dbdb95526b1e12f78"
+      "forkHash": "b23c84a1f85c2ce64fa41b999e2bd14ea3ad86d1"
     },
     {
       "file": "contracts/dependency-floors.json",
@@ -3854,11 +3866,11 @@
     },
     {
       "file": "contracts/kernel-conformance.json",
-      "forkHash": "412b6cc33c75ed015286f6b759e3163dce46310c"
+      "forkHash": "54117050f8183519b78c4322bdb7f0e553c4f354"
     },
     {
       "file": "contracts/kernel-pin.json",
-      "forkHash": "427ec16b66d74602c4ddf7840a990dda3d2a10e6"
+      "forkHash": "fe01354365c6346049f9dc11ec380274d37ea4d2"
     },
     {
       "file": "contracts/models-catalog.json",
@@ -3878,11 +3890,11 @@
     },
     {
       "file": "docs/install.md",
-      "forkHash": "16b52292e02d172cbdbe9dc3325bf3dc4a83e3b1"
+      "forkHash": "a15d56e79b033211650289d16c671c50044f36a1"
     },
     {
       "file": "docs/kernel-integration.md",
-      "forkHash": "609328ed8dba6ceae1017ba31ab4c14ec3329766"
+      "forkHash": "56ce4a560f8336dfa1a7fedfd5619159e89f9734"
     },
     {
       "file": "docs/migrate-from-opencode.md",
@@ -4098,7 +4110,7 @@
     },
     {
       "file": "packages/opencode/test/script/postinstall-resolution-anchored.test.ts",
-      "forkHash": "f21158a83ff669a461d5ba5e4a31e99519efd375"
+      "forkHash": "fc3c159fc5bb109e054f975039a626c63fa99818"
     },
     {
       "file": "packages/opencode/test/script/provenance-verdict.test.ts",
@@ -4166,7 +4178,7 @@
     },
     {
       "file": "packages/opencode/test/tool/glasspane-surface.test.ts",
-      "forkHash": "6edd026cedf51bb1a2b64cdfe443f5a66fb46da1"
+      "forkHash": "55c87b3ef31dd91e864eeddf7812a4d5b7f9057f"
     },
     {
       "file": "packages/opencode/test/tool/glasspane-websearch-boundary.test.ts",
@@ -4190,11 +4202,11 @@
     },
     {
       "file": "product.json",
-      "forkHash": "cb597ff85fb3dae38f460d7447bdccf1ea0f19cc"
+      "forkHash": "34268a5fdc4e6ea15cabbb212efe83f2c5d309cb"
     },
     {
       "file": "README.zh-CN.md",
-      "forkHash": "287fa70a962e73c4f240f4f4847cafb5a45a2ce1"
+      "forkHash": "437dafc52c099cf637e30f868999b98704003491"
     },
     {
       "file": "script/assert-ci-green.mjs",
@@ -4230,11 +4242,11 @@
     },
     {
       "file": "scripts/install.sh",
-      "forkHash": "1a984e9162104ddeccdb41a4415649de782a18d8"
+      "forkHash": "d3dc595eecf19723b62dd1bf7b86d1e7acdc8d79"
     },
     {
       "file": "SYNCLOG.md",
-      "forkHash": "9d2c412dc4d4d5c9ea201e61b4f238c7b1187f76"
+      "forkHash": "c990df6d9df03db456a33ceb26cfed31ce9867fa"
     }
   ]
 }

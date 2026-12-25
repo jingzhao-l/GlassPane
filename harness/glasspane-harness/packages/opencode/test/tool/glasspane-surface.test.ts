@@ -434,7 +434,12 @@ describe("which socket this process may believe", () => {
     // `os.homedir()` answers with an absolute path on every host this product ships on, so
     // the unset-HOME branch of the refusal is only reachable on a broken runtime — but the
     // wording still has to be right when it is reached, because it is what an operator reads.
-    // Drive it by faking the fallback rather than mutating the real environment.
+    // Drive it by faking the fallback rather than mutating the real environment. Both the env
+    // var and the `os.homedir` patch are restored unconditionally in the `finally` (including
+    // the case where HOME was already unset before this test), because a leak here runs every
+    // later test in the same process against a mutated environment — order-dependent, and CI runs
+    // the whole file set in one process.
+    const hadHome = "HOME" in process.env
     const originalHome = process.env.HOME
     delete process.env.HOME
     const originalHomedir = os.homedir
@@ -449,7 +454,8 @@ describe("which socket this process may believe", () => {
       expect(refusal.error.message).not.toContain("HOME=''")
     } finally {
       os.homedir = originalHomedir
-      if (originalHome !== undefined) process.env.HOME = originalHome
+      if (hadHome) process.env.HOME = originalHome
+      else delete process.env.HOME
     }
   })
 

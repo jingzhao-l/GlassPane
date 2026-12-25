@@ -181,7 +181,15 @@ describe("the install hook only loads a copy that belongs to this install", () =
     expect(rc).toBe(1)
     expect(existsSync(path.join(root, "bin", WRITTEN))).toBe(false)
     expect(out).toContain("It seems your package manager failed to install")
-    expect(readFileSync(path.join(base, "npm-calls.log"), "utf8")).toContain(`--prefix`)
+    // The fetch branch must name the registry on EVERY npm call, not just the probe. The install
+    // that unpacks the hash-verified tarball resolves transitive deps from the registry too; an
+    // ambient `npm_config_registry` / `~/.npmrc` could point it at a mirror, so leaving this call
+    // unpinned would be a half-fix — the comment above it already claims "the registry has to be
+    // named". Both lines are asserted by name so a dropped flag fails here, not on a user's machine.
+    const log = readFileSync(path.join(base, "npm-calls.log"), "utf8")
+    expect(log).toContain(`--prefix`)
+    expect(log).toMatch(/^view .*--registry \S+/m)
+    expect(log).toMatch(/^install .*--registry \S+/m)
   })
 
   test("a package reached through NODE_PATH is not loaded either", async () => {

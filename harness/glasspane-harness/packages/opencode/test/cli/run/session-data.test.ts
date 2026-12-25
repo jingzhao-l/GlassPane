@@ -547,6 +547,89 @@ describe("run session data", () => {
     ])
   })
 
+  // Fixed point for the headless `run` renderer's engine-refusal distinction. A GlassPane refusal
+  // arrives as a *completed* part whose `metadata.ok` is false (the daemon answered with a code +
+  // remedy; `tool/glasspane/index.ts` `refused`). The TUI renders that as "engine-failure"
+  // (`routes/session/index.tsx` `glasspaneRow`), but this `run` reducer used to paint every
+  // completed part as success, so `glasspane-harness run` showed a `GP_E_NO_EVIDENCE` refusal
+  // identically to a real answer. These three cases pin the distinction: a refused `gp_*` part is
+  // error-state (so `entryFailed` paints it red), a successful `gp_*` part stays completed, and a
+  // non-`gp_` completed part is untouched by this rule.
+  test("a gp_* engine refusal (completed part, metadata.ok false) is an error, not a success", () => {
+    const commits = reduce(
+      createSessionData(),
+      tool({
+        id: "gp-1",
+        messageID: "msg-1",
+        tool: "gp_observe",
+        state: {
+          status: "completed",
+          input: {},
+          output: "no evidence for this window\nremedy: call gp_capture_view first",
+          title: "gp_observe: GP_E_NO_EVIDENCE",
+          metadata: { ok: false, code: "GP_E_NO_EVIDENCE", message: "no evidence for this window", remedy: "call gp_capture_view first" },
+          time: { start: 1, end: 2 },
+        },
+      }),
+    ).commits
+
+    const final = commits.at(-1)!
+    expect(final).toEqual(
+      expect.objectContaining({
+        kind: "tool",
+        tool: "gp_observe",
+        phase: "final",
+        toolState: "error",
+        toolError: "no evidence for this window\nremedy: call gp_capture_view first",
+      }),
+    )
+  })
+
+  test("a gp_* call that answered (metadata.ok true) is still a completed success", () => {
+    const commits = reduce(
+      createSessionData(),
+      tool({
+        id: "gp-2",
+        messageID: "msg-1",
+        tool: "gp_observe",
+        state: {
+          status: "completed",
+          input: {},
+          output: "1 window changed",
+          title: "gp_observe: observe answered",
+          metadata: { ok: true, code: null, message: null, remedy: null },
+          time: { start: 1, end: 2 },
+        },
+      }),
+    ).commits
+
+    expect(commits.some((c) => c.toolState === "error")).toBe(false)
+    expect(commits).toEqual(
+      expect.arrayContaining([expect.objectContaining({ kind: "tool", tool: "gp_observe", toolState: "completed" })]),
+    )
+  })
+
+  test("a non-glasspane completed part is untouched by the refusal rule", () => {
+    const commits = reduce(
+      createSessionData(),
+      tool({
+        id: "b-1",
+        messageID: "msg-1",
+        tool: "bash",
+        state: {
+          status: "completed",
+          input: { command: "echo hi" },
+          output: "hi\n",
+          title: "",
+          metadata: { ok: false },
+          time: { start: 1, end: 2 },
+        },
+      }),
+    ).commits
+
+    expect(commits.some((c) => c.toolState === "error")).toBe(false)
+  })
+
   test("flushInterrupted emits one interrupted final per live part", () => {
     const data = reduce(
       createSessionData(),

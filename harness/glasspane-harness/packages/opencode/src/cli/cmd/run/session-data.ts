@@ -740,6 +740,21 @@ function failTool(part: ToolPart, text: string): SessionCommit {
   })
 }
 
+// The message a refused GlassPane call must show, or undefined when this is not one. A `gp_*`
+// family part (`toolDisplay`'s prefix rule) that completed with `metadata.ok === false` is an
+// engine refusal: the three fields are transcribed from the daemon's error frame, never reworded
+// here (the same rule `tool/glasspane/index.ts` `refused` follows). The remedy rides along because
+// the engine attached the one it knows is executable.
+function glasspaneRefusal(part: ToolPart): string | undefined {
+  if (!part.tool.startsWith("gp_")) return
+  const metadata = part.state.status === "completed" ? part.state.metadata : undefined
+  if (!metadata || metadata.ok !== false) return
+  const message = typeof metadata.message === "string" ? metadata.message : undefined
+  const remedy = typeof metadata.remedy === "string" ? metadata.remedy : undefined
+  const code = typeof metadata.code === "string" ? metadata.code : undefined
+  return [message ?? code ?? "engine refusal", remedy ? `remedy: ${remedy}` : undefined].filter(Boolean).join("\n")
+}
+
 // Emits "interrupted" final entries for all in-flight parts. Called when a turn is aborted.
 export function flushInterrupted(data: SessionData, commits: SessionCommit[]) {
   for (const partID of data.part.keys()) {
@@ -956,6 +971,20 @@ export function reduceSessionData(input: SessionDataInput): SessionDataOutput {
 
         data.ids.add(part.id)
         stashEcho(data, part)
+
+        // A GlassPane engine refusal is a *completed* part whose `metadata.ok` is false
+        // (`tool/glasspane/index.ts` `refused`): the tool executed, but the daemon answered
+        // with a code + remedy. The TUI distinguishes this as "engine-failure"
+        // (`routes/session/index.tsx` `glasspaneRow`), but this headless `run` renderer used to
+        // paint every completed part as success, so `glasspane-harness run` showed a
+        // `GP_E_NO_EVIDENCE` refusal identically to a real answer — FORK.md's "引擎拒绝与真实结果
+        // 视觉可分" claim was only true in the TUI. Mirror that distinction here: a refused
+        // `gp_*` part emits an error-state commit, which `entryFailed` paints red.
+        const refusal = glasspaneRefusal(part)
+        if (refusal) {
+          commits.push(failTool(part, refusal))
+          return out(data, commits, view)
+        }
 
         const output = part.state.output
         if (mode.output && typeof output === "string" && output.trim()) {

@@ -253,6 +253,27 @@ const targetNames = (product.platformTargets ?? []).map((t) => {
   const os = t.os === "win32" ? "windows" : t.os
   return [product.name, os, t.arch, t.avx2 === false ? "baseline" : undefined, t.abi].filter(Boolean).join("-")
 })
+// The template is not decoration: it is the ONE statement of how a platform package is named.
+// Before this rule it was validated only against itself (does it contain {name}/{os}/{arch}),
+// so `build.ts`, `publish.ts`, `postinstall.mjs` and the shim — which all join the name by hand —
+// could drift from it and every lane stayed green. Render the template for each declared target
+// and require it to equal the name those hand-joins produce; a rename in product.json that the
+// builders did not follow is now red here, at the manifest, not silently shipped.
+const renderTemplate = (t) => {
+  const os = t.os === "win32" ? "windows" : t.os
+  const suffix = (t.avx2 === false ? "-baseline" : "") + (t.abi ? `-${t.abi}` : "")
+  return template
+    .replaceAll("{name}", product.name)
+    .replaceAll("{os}", os)
+    .replaceAll("{arch}", t.arch)
+    .replaceAll("{suffix}", suffix)
+}
+const templateNames = (product.platformTargets ?? []).map(renderTemplate)
+check(
+  "platform-template",
+  templateNames.every((name, index) => name === targetNames[index]),
+  `platformPackage template "${template}" does not render to the name build/publish/postinstall derive by hand (${templateNames.join(", ")} vs ${targetNames.join(", ")}) — a rename here would go green while every builder kept the old spelling`,
+)
 check("platform-template", new Set(targetNames).size === targetNames.length, "two platform targets compute the same package name")
 check("platform-template", (product.platformTargets ?? []).length > 0, "product.json declares no platform targets")
 
