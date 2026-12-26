@@ -2299,3 +2299,19 @@ schema / daemon / mcp-shell）与 tag/Release/registry 两包全对齐 1.31.21�
   与 `gp-perm-developer-tools-unverifiable` 与 daemon `--permissions` 读数逐字一致——面板没代测、没借用；
   developer-tools 卡恒「未验证」不假点亮。
 - **真 daemon 未触碰**：全程隔离 `--state-dir` / `GLASSPANE_STATE_DIR`，真 daemon `~/.glasspane/evidence` 未读写。
+
+## 2026-12-26 · 发版轮真机核对（本轮唯一产品面改动＝mcp-shell 嵌套 lock 追平 0.1.26；面板/Swift 面零改动）
+
+- **`glasspaned --state-dir <隔离根> --permissions`** → rc=0，三张可量席位 accessibility /
+  input-monitoring / screen-recording 均 `granted`，developer-tools 如实 `unverifiable`（TCC 无查询
+  API）；它自陈 `--permissions` reads no state、点名的 root 未被咨询（隔离根 `ls` 为空证实）。
+- **`glasspaned --check-developer-tools`** → 该席如实 `denied`（attach/launch 两臂 denied），`next`
+  给出 agent 可执行的人工动作（System Settings > Privacy & Security > Developer Tools 勾选后重跑本命令）。
+- **面板 AX `kAXPressAction` 走查**（release 构建 + `make-app.sh --skip-daemon` 隔离 app 副本 +
+  直接以 `GLASSPANE_STATE_DIR` 隔离根启动 + 自写 Swift AX walker）：初始权限页 31 个 `gp-*` 元素在场；
+  逐枚 `kAXPressAction` 压 `gp-nav-{permissions,evidence,projects,approvals,recipes,updates}` 全部 `ok`，
+  gp-* 元素数随 pane 切换变化（31→22→15→26→14→27），证控件非幻影、pane 真切。权限页徽标
+  `gp-perm-{accessibility,input-monitoring,screen-recording}-granted` + `gp-perm-developer-tools-unverifiable`
+  与 daemon `--permissions` 读数逐字一致——面板没代测、没借用；developer-tools 卡恒「未验证」不假点亮。
+- **真 daemon 未触碰**：全程隔离 `--state-dir` / `GLASSPANE_STATE_DIR`，真 daemon `~/.glasspane/evidence`
+  582 条完好（`ls | wc -l` 实测，前后一致）。
