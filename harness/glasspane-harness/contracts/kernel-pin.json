@@ -1,12 +1,12 @@
 {
   "_comment": "Provenance of the iterate-kernel dependency this fork ships. Written by script/kernel-pin.mjs --record when the version is deliberately bumped; checked by --check in CI. The kernel's canonical home is iterate-skill/kernel, published as `iterate-kernel`; the vendored mirror under packages/opencode/vendor/kernel was retired with this file.",
   "package": "iterate-kernel",
-  "version": "0.1.26",
+  "version": "0.1.27",
   "resolution": {
     "from": "registry",
-    "lockKey": "iterate-kernel@0.1.26",
+    "lockKey": "iterate-kernel@0.1.27",
     "specifier": "",
-    "integrity": "sha512-j6z+drEViCXWUAGKYOIxpwyMs2d5AMT7rbf1od6IB2oM4mPba8+QqwUpXVHuueGzp0isTVDQUQPSpwi9szfCSQ=="
+    "integrity": "sha512-C/Ssyq2dIvlBHryHyVTH/46Aig/BRetjkfXZ8O6cehEayv4r5FIzByjSPv93gCXNUU4lGz3YFHXjv/dGW+dg+g=="
   },
   "canonical": {
     "repo": "jingzhao-l/iterate-skill",
@@ -14,7 +14,7 @@
     "branch": "main",
     "npmPublish": "npm publish from the kernel/ directory of that repo"
   },
-  "recordedAt": "2026-12-24",
+  "recordedAt": "2026-12-26",
   "corpus": [
     {
       "file": "fixtures/convergence.ok-01.json",
@@ -34,7 +34,7 @@
     },
     {
       "file": "fixtures/decision-record-transcription.ok-01.json",
-      "sha256": "f15ac6c7ca467c15b49ff3212e5551f78d8dfe57cd5204be61c9b728b98af6e9"
+      "sha256": "47e1741a7ca98a2e44cae5cdfd4135cd050585d9f47eed10e7a755439cfc7ec3"
     },
     {
       "file": "fixtures/dimension-context.ok-01.json",
