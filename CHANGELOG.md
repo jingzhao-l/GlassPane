@@ -3,6 +3,45 @@
 本文件记录 GlassPane 的值得注意的变更。格式遵循 Keep a Changelog，版本号遵循 Semantic Versioning，条目按时间倒序。
 
 
+## [1.31.26] — 2026-12-26
+
+**版本判断：patch。** 四条判据一条没碰：状态文件字段没动、退出码集合没动、CLI 参数没动、
+npm 包 `bin` 声明没动。本版无对外行为面变化，修两处 CI 红并收口一处跨线遗留。
+
+**本版合并了未发布的状态：** `origin/main` 停在 12-24 那笔 kernel 0.1.26 追平（`3bd4783a`）
+时是红的——mcp-shell 的嵌套 lock 漏追平、fork-diff 金样未同批重记；且该笔把 fork 子树推进过
+已发布不可变 tag `v0.15.29`，`harness rulers` 的 `release-artifact` 尺子按住本线发版。本轮把
+这些一并收口（含补完上一轮 harness 0.15.30 的 split+tag 发布，见下），HEAD 的 `harness rulers`
+实测全绿。
+
+### 修复
+
+- **`fix(mcp-shell)` 嵌套 `package-lock.json` 的 `iterate-kernel` 追平 0.1.26。** 失效模式
+  （12-24 run 51522727273 实测）：kernel 0.1.26 追平那笔只抬了 `mcp-shell/package.json` 的 pin，
+  漏了 mcp-shell 自己的嵌套 lock——它的 `packages[""].iterate-kernel` 与 `node_modules/iterate-kernel`
+  仍写 0.1.25。`ci.yml` 的 mcp-shell job 在 `mcp-shell/` 里跑 `npm ci`（`cache-dependency-path`
+  也钉这份嵌套 lock），于是 EUSAGE「package.json and package-lock.json are not in sync」判红；
+  守卫 `test/daily-20261206-lock-pin-sync.test.mjs` 第 198、199 条正是量这件事的两条。修：按该守卫
+  自给的 remedy，在隔离目录 `npm install` 让嵌套 lock 自追平后拷回，只动 iterate-kernel 那块的
+  spec/version/resolved/integrity。反向验证：spec 改回 0.1.25 → 第 198 条具名变红并打出 drift 行，
+  备份核回后 sha 相等。
+- **`docs(harness)` README 分叉计数追平 0.15.30 金样（4623/301），并同批重记 fork-diff 与
+  brand-surface 金样。** 上一轮 harness 0.15.30（`68cda4c8`）重记了 `fork-diff.json`（kernel
+  0.1.26 追平把 4 文件 hash 从 4625/299 移动），但 README 正文那行「verbatim 照抄金样」仍写旧数，
+  且 brand-surface 血缘因一处**诚实的** managed-config 固定点测试（`config.test.ts` 的
+  `not.toMatch(/(^|[\\/])opencode$/)` 归因断言，被 `forkTextFiles` 计入血缘求和）从 9716 长到 9717。
+  三处同批重记（README 数字对齐 + fork-diff README-hash + brand-surface `--lineage-note`），
+  使上一轮那笔未推的 harness 0.15.30 真正自洽，才能 split+tag+发版解掉对本线的 release-artifact 钳制。
+
+### 变更
+
+- **补完 harness 0.15.30 的发布形态。** 上一轮（12-25）把 0.15.30 的提交做进了本地 main 但
+  **没推、没 split、没 tag**（会话在 push 前中断），于是 `release-artifact` 读到旧 split、主仓
+  `harness-rulers` 红。本轮 push main → subtree split FF 推 split `main`（`9b51b72d..5eda8cf1`）
+  → 签名 tag `v0.15.30`（`git tag -s`，钉 split commit `5eda8cf1`，`GLASSPANE_HARNESS_SIGNING_FPR`
+  同一把 key）→ 推 tag 对象。`release-artifact --check` 本地实测：split-main 与 v0.15.30 都 == 主干
+  `harness/glasspane-harness` 子树（`e9f40dc6`），0 problem。
+
 ## [1.31.25] — 2026-12-24
 
 **版本判断：patch。** 四条判据一条没碰：状态文件字段没动、退出码集合没动、CLI 参数没动、
