@@ -2,7 +2,7 @@
   "baseTag": "v1.18.32",
   "forkPath": "harness/glasspane-harness",
   "referenceClone": ".external/opencode",
-  "observedAt": "2026-12-25",
+  "observedAt": "2026-12-26",
   "refFiles": 6632,
   "counts": {
     "identical": 4623,
@@ -3622,7 +3622,7 @@
     {
       "file": "README.md",
       "upstreamHash": "b5a4c8ddd9794e8c20bd287603bfa0c336522796",
-      "forkHash": "ebb5f6a0a725dffbc4eafb3232ad34061a6379bb"
+      "forkHash": "967ed30339d4f1aafe2767f1402b8b320dcd980c"
     },
     {
       "file": "script/beta.ts",
@@ -4206,7 +4206,7 @@
     },
     {
       "file": "README.zh-CN.md",
-      "forkHash": "437dafc52c099cf637e30f868999b98704003491"
+      "forkHash": "b3ddc36c8c0394035f185b2fb48c1c677be1a3b8"
     },
     {
       "file": "script/assert-ci-green.mjs",
