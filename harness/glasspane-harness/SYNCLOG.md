@@ -92,6 +92,17 @@
 - **`v0.15.30` 的 npm 腿不追发、由 0.15.31 覆盖**：`v0.15.30` tag 不可变，其 npm 腿追发后「装 0.15.30 得 0.15.30」仍无法成立（presence 断言会因 registry 缺 0.15.30 而 red）；唯一能让 registry latest 前进且自洽的是新号。回滚：无（0.15.30 已发 GitHub Release，不可回收）。
 - **tool-surface 面 B +24 LOC 同批 `--record`**：三处修复的真实行，LOC 棘轮按纪律随批重记。回滚：`git checkout 32980d71~1 -- harness/contracts/tool-surface.json`（并还原源码）。
 - **security 子代理 429 时改主代理直查**：诚实标注未做逐文件穷举，结论限直查过的五处。回滚：无（只影响审查深度记录）。
+- **fork-diff 金样在 split 子树外 ⇒ SYNCLOG amend 后补记一笔单独 chore**：release 提交先把 SYNCLOG amend 进去，而金样钉的是 amend 前的 SYNCLOG 哈希（fork-diff 金样在 `harness/contracts/`，split 前缀之外）。补记这笔（`6ec64a6d`）只动尺子层、不动已 tag 的发布物字节（release-artifact 仍报 split main 与 v0.15.31 == 主干子树 `a60f7ed8`）。回滚：`git revert 6ec64a6d`。
+
+### 六、发布态（三格实测）
+
+- **主仓**：收口 HEAD `6ec64a6d`（release 提交 `a9c634d5` + 金样 chore），`git status --porcelain` 为空，已推 origin main。
+- **split**：main == `a28ebdd2`（tree `a60f7ed8` == 主干子树）；签名 tag `v0.15.31`（peel `a28ebdd2`，gpg 验签 Good signature by `89D88B1D043A1298`）。
+- **Release**：v0.15.31 非草稿（isDraft=false）、targetCommitish=`a28ebdd2`（显式被 tag 的 commit，非 main），6 资产：两平台 zip + 各 `.asc` + SHA256SUMS.txt + `.asc`。SHA256SUMS.txt 内容 == API `assets[].digest`（arm64 `08955323…`、x64 `81531229…` 逐字相等）；两 `.asc` gpg 验签 Good signature。
+- **npm 三包**：`glasspane-harness@0.15.31`、`glasspane-harness-darwin-arm64@0.15.31`、`glasspane-harness-darwin-x64@0.15.31` 实测均在 registry（`--prefer-online`），wrapper 带 SLSA provenance。
+- **npm 发布过程**：首跑 `52049572337` 的 x64 平台腿在 `bun install` 撞瞬时网络红（34 个跨平台可选依赖从 registry.npmjs.org 下载失败：`@esbuild/*`、`@oxlint/*`、`@turbo/*` 等 linux/windows/freebsd/aix 绑定，与 macOS 构建无关），停在「Build this platform」步、publish 步未跑（无半发布）；arm64 腿真发成功（transparency log 记 provenance）。wrapper 因 `success()` 门未发。`gh run rerun --failed` 只重跑 x64+wrapper+verify（gate 与已成功的 arm64 不重跑）⇒ 转绿。
+- **端到端**（本机实跑）：npm `--prefix` 隔离装 → 两命令 `--version` 皆 0.15.31；bun `BUN_INSTALL` 隔离装 → postinstall 后两命令 0.15.31（bun 默认拦 lifecycle script 是已知信任门，占位二进制按设计拒绝并给 remedy，按 remedy 跑 postinstall 即得版本号）；curl 资产通道 SHA256+GPG 双验通过。`verify-published.ts 0.15.31` 全绿（os/cpu/version gate、平台包已发、registry integrity、provenance、MCP SDK patch 在二进制里、内嵌 web app 可服务）。
+
 
 
 ## 2026-12-25 · patch 0.15.30 —— 收口上一轮 kernel 0.1.26 追平的发布形态缺口 + 两处安全半修
