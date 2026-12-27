@@ -8,7 +8,56 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); the product 
 semantic versioning starting at `0.1.0` (pre-1.0: the surface may still move, the evidence
 contract does not).
 
-<!-- [Unreleased] 保留注释行，本轮归入 [0.15.30] -->
+<!-- [Unreleased] 保留注释行，本轮归入 [0.15.31] -->
+
+## [0.15.31] — 2026-12-27
+
+> **取 patch**：产品形状（状态文件字段、退出码集合、CLI 参数、npm 包 `bin` 声明）一条没碰，只推进发布物、
+> 文档戳记与三处正确性修复。本版把 `iterate-kernel` 0.1.27 追平**搬进发布物**（代码字节随 `89f042ca` 已进
+> 主干，本版只推进发布物与两处文档戳记），并收口正确性审查的三条（账本 `summary` 的码点截断、无头 `run`
+> 的 `no-verdict` 第三种非成功态、拒绝态 headline 丢 code）。内核 0.1.27 修的是转录路径对 legacy 记录
+> `data` 未施加账本 entry 契约自身的 payload 数字规则：一个 `data` 里带非整浮点、超出 ±2^53−1 的整数或
+> `-0` 的记录，TS 转录会「接受」并产出随后被 `buildDecisionLogEntry` 拒绝的 draft（装饰性收敛），Python 侧则
+> 漏出外来的 `CanonicalJSONError` 而非调用方按 class 分派依赖的 `KernelDecisionTranscribeError`——现两侧均以
+> `KERNEL_E_DECISION_PAYLOAD` 拒绝。
+
+**本版内容**：
+
+- **`iterate-kernel` 0.1.27 追平搬进发布物**（代码字节随 `89f042ca` 早已进主干，本版只推进发布物）：
+  `packages/opencode/package.json` 的 `iterate-kernel` pin、`bun.lock` 解析、`contracts/kernel-pin.json`
+  的 provenance（26 份语料 + lock integrity）、`contracts/kernel-conformance.json` 的 16 例 golden
+  均记到 0.1.27。**取号理由**：主干子树（0.1.27）≠ split main / `v0.15.30`（0.1.26），`release-artifact`
+  对已发布 tag 报红（4 个非台账文件双侧差异），只有新号能让「发布物 == 主干」重新成立。
+- **两处文档戳记追平 0.1.27**：`harness/README.md`（「内核 pin 版本」）与 `docs/kernel-integration.md`
+  （「内核语料出处戳记」）仍写 0.1.26，被父仓 `check-doc-links.mjs` 的两条可复算主张抓到（上一轮 0.15.30
+  追平 0.1.26 时只改了这两处的一半——`89f042ca` 的 0.1.27 追平没带上它们）。两处一并追平 0.1.27；反向
+  变异逐条证能红（改回 0.1.26 → 闸按文件具名报红）。
+- **账本 `summary` 截断改按码点，与内核的界对齐**（正确性审查 P2）：`kernel.ts` 的 `logDecision` 用
+  `summary.slice(0, SUMMARY_MAX_LENGTH)`——UTF-16 码元截断，而内核的界是**码点**（zod `.max` / JSON Schema
+  `maxLength` / Python `len` 都数字符）。基句由 `decisionSummaryFromEvidence` 已按码点封顶，但
+  `; ${extraSummary}` 追加会把它顶回去：UTF-16 截断会（a）丢掉内核视为合法的星平面尾巴（1500 个 emoji
+  被截到 1024 码点、静默丢 476），（b）在代理对中间切开，令 canonicaliser 抛出调用方的
+  `KernelDecisionLogError` 分支**不捕获**的 `KernelCanonicalJsonError`——分类错、remedy「重跑一次」永远失败。
+  改为 `Array.from(summary).slice(0, SUMMARY_MAX_LENGTH).join("")`（按码点迭代，永不切进代理对）。固定点
+  测试 2 条（astral 只按码点封顶且尾部存活 / 绑定必须是 `Array.from` 形态），反向变异证能红。
+- **无头 `run` 补齐第三种非成功态 `no-verdict`**（正确性审查 P2，0.15.30 那笔仍是半修）：
+  `session-data.ts` 的 `glasspaneRefusal` 只认 `metadata.ok === false`，而 TUI 的 `glasspaneRow` 有三种非成功
+  外观——`engine-failure`、`denied`、**`no-verdict`**（`meta.ok !== true`）。`no-verdict` 可达：`registry.ts`
+  给任何 plugin/自定义工具 `{...metadata, truncated}`，一个返回字符串的 `gp_` 前缀 plugin 工具就以无
+  engine 字段（`metadata.ok` 缺失）抵达，TUI 画「no engine verdict」，而无头 `run` 仍画 `completed`——正是
+  本批要消灭的假绿。改为 `metadata.ok` 既非真也非假时也走 error 态（「no engine verdict」）。固定点测试 1
+  条，反向变异证能红。
+- **拒绝态 headline 保留引擎 code**（正确性审查 Info）：`glasspaneRefusal` 过去 `message ?? code`，有
+  message 时 `GP_E_NO_EVIDENCE` 从红行里消失；改为 `code: message` 前缀，与 TUI 的 `${tool} ${code}` 一致。
+- **`v0.15.30` 的 npm 腿从未发出**（补记，本版吸收）：12-26 线只发了 `v0.15.30` 的 GitHub Release
+  （binaries+checksums+签名齐全），但没跑 `workflow_dispatch … -f publish_npm=true`，registry 三包 latest
+  仍是 `0.15.29`。`0.15.30` 的 tag 不可变、其 npm 腿无法追发（presence 断言会因 registry 缺 0.15.30 而
+  无法让「装 0.15.30 得 0.15.30」成立），本版 0.15.31 把 npm 三包（wrapper + darwin-arm64 + darwin-x64）
+  真正推到 registry，覆盖自 `0.15.29` 起的空档。
+
+- 版本线位点逐字追平 `0.15.31`：`product.json`（含 `install.curl` 的 `/v0.15.31/`）、
+  `packages/opencode/package.json`、`bun.lock` 版本头、`scripts/install.sh`、`docs/install.md`、
+  `README.md`/`README.zh-CN.md` 的 curl 行；`product-surface` 6645 条一致 / 0 问题。
 
 ## [0.15.30] — 2026-12-25
 

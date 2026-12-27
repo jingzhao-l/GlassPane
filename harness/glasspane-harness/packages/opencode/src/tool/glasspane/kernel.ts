@@ -766,7 +766,16 @@ export function logDecision(
       // The kernel's own `SUMMARY_MAX_LENGTH`, imported above — the literal this line used to
       // carry was a third copy of the bound (schema, transcriber, here) and would have kept
       // truncating to a stale number the day the kernel's moved.
-      summary: summary.slice(0, SUMMARY_MAX_LENGTH),
+      //
+      // Cut by CODE POINTS, not UTF-16 units: `decisionSummaryFromEvidence` already bounds the
+      // base sentence to `SUMMARY_MAX_LENGTH` code points (the kernel's contract — zod `.max`,
+      // JSON Schema `maxLength` and Python `len` all count characters, not code units), but the
+      // `; ${extraSummary}` append above can push it back over, and a UTF-16 `slice` there would
+      // (a) drop the tail of astral text past ~1024 emoji that the kernel counts as legal, and
+      // (b) split a surrogate pair, which the canonicaliser refuses with a foreign
+      // `KernelCanonicalJsonError` the caller's `KernelDecisionLogError` branch does not catch.
+      // `Array.from` iterates code points, so the cut never lands inside a pair.
+      summary: Array.from(summary).slice(0, SUMMARY_MAX_LENGTH).join(""),
       outcome: decisionOutcomeFromEvidence(pack),
       createdAt: decisionStamp(new Date()),
       // Omitted when the call declared no dimension: the entry schema is strict, and a

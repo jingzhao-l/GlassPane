@@ -584,7 +584,32 @@ describe("logging a decision, and the chain it joins", () => {
     expect(long.logged.entry.summary.length).toBe(SUMMARY_MAX_LENGTH)
     const binding = readFileSync(path.join(import.meta.dirname, "..", "..", "src", "tool", "glasspane", "kernel.ts"), "utf8")
     expect(binding, "the surface restated the bound as a literal").not.toMatch(/slice\(0,\s*\d+\)/)
-    expect(binding).toContain("summary.slice(0, SUMMARY_MAX_LENGTH)")
+    // Cut by CODE POINTS, matching the kernel's own bound (zod `.max` / JSON Schema `maxLength`
+    // / Python `len` all count characters). A UTF-16 `summary.slice` here would drop astral tail
+    // characters the kernel counts as legal and could split a surrogate pair into a value the
+    // canonicaliser refuses. The binding must be the `Array.from` form, not the raw string slice.
+    expect(binding).toContain("Array.from(summary).slice(0, SUMMARY_MAX_LENGTH)")
+  })
+
+  test("the summary bound counts code points, so astral text is never dropped or split", () => {
+    // The base sentence is already ≤SUMMARY_MAX_LENGTH code points, but `extraSummary` can push
+    // it back over; a UTF-16 `slice` then either loses astral tail characters or cuts a surrogate
+    // pair (which the canonicaliser refuses with a foreign error the caller cannot classify).
+    // Drive both halves with an astral-only summary far past the bound: the entry must land at
+    // exactly SUMMARY_MAX_LENGTH CODE POINTS, the tail must survive, and no entry is ever a
+    // split surrogate.
+    const dir = privateDir()
+    const env = { GLASSPANE_DECISION_LOG: path.join(dir, "decisions.jsonl"), HOME: dir }
+    const emoji = "😀".repeat(SUMMARY_MAX_LENGTH + 400) // 2048+400 code points, 2× that in UTF-16 units
+    const logged = logDecision(goodPack("ok-01"), { env, extraSummary: emoji })
+    expect(logged.ok).toBe(true)
+    if (!logged.ok) return
+    const summary = logged.logged.entry.summary
+    expect(Array.from(summary).length).toBe(SUMMARY_MAX_LENGTH)
+    // Well-formed UTF-16 (no lone surrogate): a naive `slice` at the UTF-16 bound would leave
+    // one behind, which the canonicaliser refuses.
+    expect(summary.isWellFormed()).toBe(true)
+    expect(summary.endsWith("😀")).toBe(true)
   })
 
   test("a corrupt tail is refused and the bytes are left exactly as found", () => {

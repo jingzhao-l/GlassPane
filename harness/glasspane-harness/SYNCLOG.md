@@ -2,6 +2,98 @@
 
 一次同步一条，倒序。每条必须给出：**改动面数字**（`fork-diff` 输出）、**跑了哪些闸、结果如何**、**没跑的部分照实写没跑**。
 
+## 2026-12-27 · patch 0.15.31 —— 收口 iterate-kernel 0.1.27 追平发布形态 + 三处正确性修复
+
+### 〇、本轮性质与号是怎么花的
+
+无人值守每日审查（10:30 线）。**开工 HEAD `a2721ea3` 是 12-27 主仓轮（07:30 线）的审查台账**，
+它在正文里显式把「harness 侧 split/tag 由 10:30 线完成」委托给本线（`89f042ca` 的 kernel 0.1.27 追平
+把 fork 子树推进过已发布不可变 tag `v0.15.30`，`release-artifact`/`fork-diff`/`doc-links` 对旧 tag 全红）。
+开工时工作树有 8 文件未提交批次（mtime 12-26 21:16，无活跃进程）——那是上一轮（12-26 线）为本号做的
+准备：版本线 0.15.30→0.15.31、fork-diff/tool-surface 金样、两份 README 与 docs/install.md 的 curl 行。
+本轮接管这批、补齐、跑齐闸后发布。
+
+**取号判断**：产品形状（状态文件字段、退出码集合、CLI 参数、npm `bin` 声明）一条没碰 → **patch 0.15.31**。
+两条硬理由：① 主干子树（iterate-kernel 0.1.27）≠ split main / `v0.15.30`（0.1.26），`release-artifact` 对已
+发布 tag 报红（4 个非台账文件双侧差异），只有新号能让「发布物 == 主干」重新成立；② **`v0.15.30` 的 npm
+腿从未发出**（见第三节）。
+
+### 一、上一轮遗留核查
+
+| 遗留项 | 判据 | 结论 |
+| --- | --- | --- |
+| 12-26 线交接的 0.15.31 未提交批次 | 8 文件、版本线 + 金样 + curl 行；`89f042ca` 正文显式委托 | **接管并补齐**：本轮完成并发布 |
+| kernel 0.1.27 追平的发布形态 | `release-artifact --check` 对 `v0.15.30` 报红；两文档写 0.1.26；`fork-diff`/`tool-surface` 未同批重记 | **真没落**：本轮全修，随 0.15.31 发出 |
+| **`v0.15.30` 的 npm 三包** | registry `latest` 实测 `0.15.29`（wrapper/arm64/x64 三者皆是）；`npm view glasspane-harness@0.15.30` = 404；`gh run list --workflow Release` 只有 push 触发的 binaries 跑，无 workflow_dispatch 的 npm 跑 | **真没落**：12-26 线只发了 GitHub Release（binaries+checksums+签名齐全），没跑 npm dispatch。`v0.15.30` tag 不可变、其 npm 腿无法追发，本版 0.15.31 覆盖自 0.15.29 起的空档 |
+| `gp-harness-orphan-20261010` / `gp-harness-sc5-fork-20261020` | 分支无引用；`verify-published.ts` 读 installed manifest；`providers.ts`+`registry-readiness.ts` 在 main | 已落地（历轮清） |
+| 11-05 README license 锚点 | `harness/glasspane-harness/README.md` 已是 `## License and attribution`/`#license-and-attribution`；父仓 `DEFERRED_FINDINGS` 已删该条 | 已落地 |
+| 两远端游离分支 | 本地 `for-each-ref refs/heads`=main + 两条 `backup/*`；origin 同；split 仓 `ls-remote --heads`=main | 只剩 `backup/*`（快照分支，见收口清理） |
+
+### 二、本轮审查（两路）
+
+- **正确性（bugbot 等价，general-purpose 子代理）**：回 2 条 P2 + 1 条 Info，逐条核到字节后**全部为真、全部已修**
+  （见第三节）。子代理另把若干可疑面逐条排除（permission.ask 无 fork 绑定、无 fork 侧重复判定、
+  daemon 传输完整性/trustSocket/ledger 路径守卫、`zeroPlannedCoverage` 经 `DimensionContextSchema` 解析、
+  `.exe` shim 非对称、面 A/B>10% 均为设计或已验）——这些记在汇报，不重复。
+- **发布/供应链（security-review 等价）**：子代理撞上游 429（`tpm exhausted`），改由主代理直查
+  `script/postinstall.mjs`、`script/publish.ts`、`scripts/install.sh`、`.github/workflows/release.yml`、
+  `packages/opencode/script/build.ts`。结论：postinstall 三处 npm 调用（view/pack/install）都钉 `--registry`
+  （0.15.30 的 P2#1 修复完整）；release.yml 的 npm publish 走 `"$tarball"` + `--provenance --access public
+  --registry`，`--ref` 在 `version-check` 步硬校验 HEAD==TAG（0.15.29 的 staged 重打缺陷未复发；1524 行的
+  `npm stage publish .` 是 OIDC probe job，probe 版本是永不发布的 prerelease，合法）；install.sh 的 GPG
+  缺 gpg 是 refusal 非 skip、remedy 用 40 位 commit 内容寻址。无新缺陷。
+
+### 三、审查发现与处置（三条全部已修 + 固定点 + 反向变异）
+
+- **P2（已修）账本 `summary` 按 UTF-16 码元截断，与内核的码点界背离**：`kernel.ts` `logDecision` 的
+  `summary.slice(0, SUMMARY_MAX_LENGTH)` 是 UTF-16 截断，而内核的界是**码点**（zod `.max` / JSON Schema
+  `maxLength` / Python `len` 都数字符）。基句由 `decisionSummaryFromEvidence` 已按码点封顶（≤2048 码点），
+  但 `; ${extraSummary}` 追加会顶回去。实测 1500 个 emoji（内核合法，2048 码元）→ fork 截到 **1024 码点、
+  静默丢 476**；截在代理对中间（2047 ASCII + 😀）→ 抛 `KernelCanonicalJsonError`，**不是**
+  `KernelDecisionLogError`，故 `kernel.ts` 的 catch 不捕获、透到 plugin 的 `ledgerFault` 成
+  `GP_E_DECISION_LOG_RUNTIME` +「重跑一次」remedy（永远失败）。修：`Array.from(summary).slice(0,
+  SUMMARY_MAX_LENGTH).join("")`（按码点迭代，永不切进代理对）。固定点 2 条（astral 只按码点封顶且尾部存活 /
+  绑定必须是 `Array.from` 形态）。反向变异：改回 `summary.slice` → 两条具名用例红（`Array.from(summary).length`
+  得 1024≠2048、`toContain("Array.from…")` 失败），还原 sha 核回。
+- **P2（已修）无头 `run` 缺第三种非成功态 `no-verdict`（0.15.30 那笔仍是半修）**：`session-data.ts` 的
+  `glasspaneRefusal` 只认 `metadata.ok === false`，而 TUI `glasspaneRow` 有三种非成功外观——
+  `engine-failure`、`denied`、**`no-verdict`**（`meta.ok !== true`）。`no-verdict` 可达：`registry.ts:171-184`
+  给任何 plugin/自定义工具 `{...metadata, truncated}`，一个返回字符串的 `gp_` 前缀 plugin 工具以无 engine
+  字段（`metadata.ok` 缺失）抵达，TUI 画「no engine verdict」，无头 `run` 仍画 `completed`——正是本批要
+  消灭的假绿。修：`ok` 既非真也非假时也走 error 态（「no engine verdict」）。固定点 1 条。反向变异：删
+  `ok !== true` 分支 → 具名用例红，还原 sha 核回。
+- **Info（已修）拒绝态 headline 丢引擎 code**：`glasspaneRefusal` 过去 `message ?? code`，有 message 时
+  `GP_E_NO_EVIDENCE` 从红行消失；改为 `code: message` 前缀，与 TUI 的 `${tool} ${code}` 一致。固定点断言随
+  既有拒绝态用例更新（headline 现含 code）。
+
+### 四、本轮闸结果（全部在 0.15.31 树上实跑）
+
+| 闸 | 数字 | 判据 |
+| --- | --- | --- |
+| fork-diff | 4623/6775 identical, 301 edited, 143 added, 1708 deleted | `--record` 随批重记（kernel 追平 + 版本线 + 三处修复的既有文件 hash 移动，四桶计数不变）；`--check` 绿 |
+| tool-surface | 面 A 13056/21.20%｜面 B 14710/23.88%（+24 LOC = 三处修复：kernel.ts +9 / session-data.ts +15） | `--record` 随批；交叉检查已花费，LOC 棘轮守 |
+| surface-semantics | 0 hits / 23 files；正对照 3/3 | 全绿 |
+| brand-surface | 血缘 9717 / 基线 9717，覆盖 3358 files；0 hit | 全绿（CHANGELOG 新字样未增血缘） |
+| product-surface | 6645 agreement(s), 0 problem(s) @0.15.31 | 全绿 |
+| hook-liveness | 21 hooks vs v1.18.32, no drift；bound 2/2 | 全绿 |
+| kernel-pin | installed 0.1.27 == pin, 26 contracts sha256 ok | 全绿 |
+| kernel-conformance | 16 fixture(s) through 2 implementations（含 canonical `--impl`，两 zod major 同答案） | 全绿 |
+| fork 测试（opencode 固定点） | 234 pass / 0 fail（5 文件，含新增 kernel 2 + run 2 条） | 全绿 |
+| fork 测试（tui） | 37 pass / 0 fail（8 snapshots） | 全绿 |
+| typecheck | opencode / tui / sdk/js / plugin 全 rc=0 | 全绿 |
+| publish --dry-run | glasspane-harness@0.15.31 pack 干净（7 文件，无嵌套 tarball） | 全绿 |
+| check-workflows | self-test 48 cases；主闸 5 workflow 干净 | 全绿 |
+| check-doc-links | 32 文档 / 275 内链 / 46 外链 / 537 表格，rc=0（两处 kernel 戳记追平后） | 全绿 |
+
+### 五、本轮我替你做的决定 → 依据 → 回滚命令
+
+- **取 patch 0.15.31（不 minor）**：产品形状零变化，三处修复 + 发布物推进 + 两处文档戳记。回滚：无（已发号不可回收；下个号吸收）。
+- **接管 12-26 线的 8 文件未提交批次**（不另起号、不丢弃）：它是为本号做的准备，`89f042ca` 正文显式委托本线完成 split/tag。回滚：`git revert 32980d71`。
+- **`v0.15.30` 的 npm 腿不追发、由 0.15.31 覆盖**：`v0.15.30` tag 不可变，其 npm 腿追发后「装 0.15.30 得 0.15.30」仍无法成立（presence 断言会因 registry 缺 0.15.30 而 red）；唯一能让 registry latest 前进且自洽的是新号。回滚：无（0.15.30 已发 GitHub Release，不可回收）。
+- **tool-surface 面 B +24 LOC 同批 `--record`**：三处修复的真实行，LOC 棘轮按纪律随批重记。回滚：`git checkout 32980d71~1 -- harness/contracts/tool-surface.json`（并还原源码）。
+- **security 子代理 429 时改主代理直查**：诚实标注未做逐文件穷举，结论限直查过的五处。回滚：无（只影响审查深度记录）。
+
+
 ## 2026-12-25 · patch 0.15.30 —— 收口上一轮 kernel 0.1.26 追平的发布形态缺口 + 两处安全半修
 
 ### 〇、本轮性质与号是怎么花的

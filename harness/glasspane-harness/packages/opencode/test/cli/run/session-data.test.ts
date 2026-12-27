@@ -580,7 +580,9 @@ describe("run session data", () => {
         tool: "gp_observe",
         phase: "final",
         toolState: "error",
-        toolError: "no evidence for this window\nremedy: call gp_capture_view first",
+        // The engine code leads the headline (matching the TUI's `${tool} ${code}`), so the red
+        // line still names GP_E_NO_EVIDENCE rather than burying it under the message.
+        toolError: "GP_E_NO_EVIDENCE: no evidence for this window\nremedy: call gp_capture_view first",
       }),
     )
   })
@@ -628,6 +630,46 @@ describe("run session data", () => {
     ).commits
 
     expect(commits.some((c) => c.toolState === "error")).toBe(false)
+  })
+
+  // The TUI has a third non-success look the 0.15.30 refusal fix missed: `no-verdict`
+  // (`glasspaneRow` returns it for `meta.ok !== true`). It is reachable — `registry.ts` hands any
+  // plugin/custom tool `metadata: {...metadata, truncated}`, so a `gp_`-prefixed plugin tool that
+  // returns a string arrives with no engine fields (`metadata.ok` undefined). Headless `run` used
+  // to paint that "completed", a false green the TUI already avoids. This pins the symmetry: a
+  // `gp_*` part whose `metadata.ok` is neither true nor false is an error-state "no engine
+  // verdict", not a completed success.
+  test("a gp_* completed part with no engine verdict (metadata.ok absent) is an error, not a success", () => {
+    const commits = reduce(
+      createSessionData(),
+      tool({
+        id: "gp-3",
+        messageID: "msg-1",
+        tool: "gp_custom_plugin",
+        state: {
+          status: "completed",
+          input: {},
+          output: "some plugin string",
+          title: "",
+          // What registry.ts hands a plugin tool that returned a bare string: no `ok` at all.
+          metadata: { truncated: false },
+          time: { start: 1, end: 2 },
+        },
+      }),
+    ).commits
+
+    const final = commits.at(-1)!
+    expect(final).toEqual(
+      expect.objectContaining({
+        kind: "tool",
+        tool: "gp_custom_plugin",
+        phase: "final",
+        toolState: "error",
+        toolError: "no engine verdict",
+      }),
+    )
+    // And it never also emits a completed success for the same part.
+    expect(commits.some((c) => c.toolState === "completed")).toBe(false)
   })
 
   test("flushInterrupted emits one interrupted final per live part", () => {

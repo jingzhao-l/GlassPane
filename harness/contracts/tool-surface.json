@@ -7,7 +7,7 @@
     "fork": "fork-diff `added` files + authored (`+`) lines of `edited` vendored files, docs excluded; a hunk that differs only by a brand token is a rebranding and is not counted, and one deleted line excuses at most one re-added line (pairing is one-to-one, so 40 copies of a rebranded line bill 39)",
     "ratio": "surface / (engine + mcp-shell + fork)"
   },
-  "observedAt": "2026-12-25",
+  "observedAt": "2026-12-27",
   "engineLoc": 33833,
   "engineFiles": 67,
   "surfaces": {
@@ -35,7 +35,7 @@
       }
     },
     "fork": {
-      "loc": 14686,
+      "loc": 14710,
       "files": [
         {
           "file": "packages/opencode/script/dependency-floors.ts",
@@ -115,7 +115,7 @@
         {
           "file": "packages/opencode/src/tool/glasspane/kernel.ts",
           "kind": "added",
-          "lines": 833
+          "lines": 842
         },
         {
           "file": "packages/opencode/src/tool/glasspane/providers.ts",
@@ -825,7 +825,7 @@
         {
           "file": "packages/opencode/src/cli/cmd/run/session-data.ts",
           "kind": "edited",
-          "lines": 29
+          "lines": 44
         },
         {
           "file": "packages/opencode/src/cli/cmd/run/trace.ts",
@@ -1243,23 +1243,23 @@
           "lines": 36
         }
       ],
-      "ratio": 0.2385,
+      "ratio": 0.2388,
       "vendorExcluded": {
         "files": 0,
         "lines": 0
       },
       "testsExcluded": {
         "files": 73,
-        "lines": 12857
+        "lines": 12924
       },
       "kernelPin": "harness/glasspane-harness/contracts/kernel-pin.json",
       "kernel": {
         "package": "iterate-kernel",
-        "version": "0.1.26"
+        "version": "0.1.27"
       }
     }
   },
-  "totalToolSurfaceLoc": 27742,
+  "totalToolSurfaceLoc": 27766,
   "note": null,
   "carried": null
 }

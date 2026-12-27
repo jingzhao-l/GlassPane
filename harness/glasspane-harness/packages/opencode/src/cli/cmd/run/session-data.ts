@@ -740,19 +740,34 @@ function failTool(part: ToolPart, text: string): SessionCommit {
   })
 }
 
-// The message a refused GlassPane call must show, or undefined when this is not one. A `gp_*`
-// family part (`toolDisplay`'s prefix rule) that completed with `metadata.ok === false` is an
-// engine refusal: the three fields are transcribed from the daemon's error frame, never reworded
-// here (the same rule `tool/glasspane/index.ts` `refused` follows). The remedy rides along because
-// the engine attached the one it knows is executable.
+// The message a non-successful GlassPane call must show, or undefined when the call is not one of
+// those. `glasspaneRow` (the TUI) has THREE non-success looks — engine-failure (`ok === false`),
+// no-verdict (`ok !== true`), and denial (an error class) — and this headless renderer must carry
+// the first two so `glasspane-harness run` is not a false green the TUI already avoids.
+//
+//  - `ok === false`: an engine refusal. The three fields are transcribed from the daemon's error
+//    frame, never reworded here (the same rule `tool/glasspane/index.ts` `refused` follows). The
+//    code rides in the headline the way the TUI renders `${tool} ${code}`, and the remedy rides
+//    along because the engine attached the one it knows is executable.
+//  - `ok` absent: a `gp_`-prefixed part that arrived with no engine fields at all. Reachable —
+//    `registry.ts` hands any plugin/custom tool `metadata: {...metadata, truncated}`, so a
+//    `gp_`-prefixed plugin tool that returns a string arrives with `metadata.ok === undefined` and
+//    `toolDisplay` routes it here. Painting that "completed" would claim an answer the engine never
+//    gave; the TUI calls it "no engine verdict", and so does this.
 function glasspaneRefusal(part: ToolPart): string | undefined {
   if (!part.tool.startsWith("gp_")) return
   const metadata = part.state.status === "completed" ? part.state.metadata : undefined
-  if (!metadata || metadata.ok !== false) return
-  const message = typeof metadata.message === "string" ? metadata.message : undefined
-  const remedy = typeof metadata.remedy === "string" ? metadata.remedy : undefined
-  const code = typeof metadata.code === "string" ? metadata.code : undefined
-  return [message ?? code ?? "engine refusal", remedy ? `remedy: ${remedy}` : undefined].filter(Boolean).join("\n")
+  if (!metadata) return
+  if (metadata.ok === false) {
+    const message = typeof metadata.message === "string" ? metadata.message : undefined
+    const remedy = typeof metadata.remedy === "string" ? metadata.remedy : undefined
+    const code = typeof metadata.code === "string" ? metadata.code : undefined
+    const headline = [code, message ?? "engine refusal"].filter(Boolean).join(": ")
+    return [headline, remedy ? `remedy: ${remedy}` : undefined].filter(Boolean).join("\n")
+  }
+  if (metadata.ok !== true) {
+    return "no engine verdict"
+  }
 }
 
 // Emits "interrupted" final entries for all in-flight parts. Called when a turn is aborted.
