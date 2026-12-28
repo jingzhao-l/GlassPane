@@ -3,6 +3,46 @@
 本文件记录 GlassPane 的值得注意的变更。格式遵循 Keep a Changelog，版本号遵循 Semantic Versioning，条目按时间倒序。
 
 
+## [1.31.27] — 2026-12-28
+
+**版本判断：patch。** 四条判据一条没碰：状态文件字段没动、退出码集合没动、CLI 参数没动、
+npm 包 `bin` 声明没动。修一处跨语言契约单位分歧（一个契约两个判决）。
+
+### 修复
+
+- **`fix(engine)` 长度上限统一按 Unicode 码点计，追平内核 0.1.26 与 zod 4.6.7（一个契约两个判决）。**
+  失效模式：内核 0.1.26 把三处字符数上限（summary 截断、payload 上限、transcribe payload）从
+  UTF-16 码元统一到 `codePointLength`（码点）；zod 4.6.7 的 `.max()` 实测也数码点
+  （`$ZodCheckMaxLength` 走 `util.codePointLength`），JSON Schema 的 `maxLength` 规范即码点数。
+  而 Swift 侧 `ParamValidation.length` 仍用 `utf16.count`、`EvidenceModels` 的 payload 上限与
+  `ArchiveFieldBounds` 截断也按码元：5000 个 emoji 的 payload（5000 码点 / 10000 码元）内核收下，
+  Swift 按 utf16 会**错拒**；600 个 emoji 的 state 值（600 码点）被 `bounded` 错截成
+  "… (1200 UTF-16 units total)"。12-23 的台账写过"payload 侧不改，实测内核用 canonical.length"，
+  那条实测基于 0.1.25；0.1.26 起已不成立。
+  修：`ParamValidation.length` 改 `unicodeScalars.count`（码点），另立 `utf16Length` 只给
+  `NSRange` 与精确 id 长度用（`NSRange` 单位是 UTF-16 码元，id 模式纯 ASCII 两种单位同数）；
+  `DecisionLogEntry.validateInvariants` 的 payload 上限改 `canonical.unicodeScalars.count`；
+  `ArchiveFieldBounds.bounded` 改按码点截（`*MaxCodePoints` 常量 + "code points total" 文案）。
+  同批更正四处过时主张：`ParamValidation.length` 注释、`RecipeLoader.nameMaxLength` 注释、
+  `ProjectRegistry.displayName/bundleId` 拒绝文案、`ProjectRegistryTests` 的 astral 断言
+  （原称"zod 的 `.max` 按 UTF-16 计、与 schema 分歧"——实测 zod 按码点，无分歧）。
+  测试：`Qoder20261019ProducerBoundsTests` 三处、`Qoder20261024EngineStorageTests` 一处改写为
+  码点契约（含 256/512 emoji 收、512 组合序列拒、600 emoji 不被截）；新增
+  `testPayloadBoundIsCountedInCodePointsAsTheKernelCountsIt`（5008 码点收 / 8193 拒并报文码点数）。
+  反向验证：`length` 改回 `utf16.count` → selector / optString / displayName 三条具名变红；
+  payload 改回 `utf16.count` → 新用例具名变红（`payloadTooLong(10008)`）；`bounded` 改回 UTF-16 截断 →
+  `testTruncationNeverSplitsAnAstralCharacter` 具名变红（600 emoji 被错截）。备份核回 sha 相等。
+
+- **`fix(mcp-shell/test)` `tools.test.mjs` 的 abandoned-trail-turn 用例在负载下假红。**
+  现象：整树 `npm test` 时 `an abandoned trail turn does not let a report overtake an outstanding act`
+  收到 `GP_E_ENGINE_TIMEOUT`（500ms 期限）而非报告正文；本机 load ≈193 时单独 5 次中 1 次复现。
+  根因是测试调度不是产品并发：`flushSettled()` 无条件空转 50 个 `setImmediate` tick，report 的首帧
+  在排空期间上线、500ms deadline 同刻起跑，负载高时 50 tick 超过 500ms，于是 `io.respond()` 到达前
+  `onDeadline` 已 settle。修：换成事件驱动的 `drainUntilFrameCount(io, count)`（帧够即停，50 tick
+  只防回归）、该用例 `makeEngine({ timeoutMs: 5_000 })`、并补具名断言 `framesSent(io).length === 3`
+  （帧缺席时报「帧没落线」而不是 `undefined.method`）。反向验证：排空上限改 0 → 该具名断言红
+  （actual 2 / expected 3）；修后 10/10 绿。`tools.ts` 的 turn 排序语义未动。
+
 ## [1.31.26] — 2026-12-26
 
 **版本判断：patch。** 四条判据一条没碰：状态文件字段没动、退出码集合没动、CLI 参数没动、

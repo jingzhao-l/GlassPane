@@ -495,9 +495,17 @@ function flush() {
  * which the call-order assertions rely on to catch a frame going out too early),
  * this drains until the awaited frame lands, so it measures the ordering the test
  * pins rather than a tick count.
+ *
+ * It stops at the first tick the frame is on the wire. A fixed tick budget was
+ * itself a scheduler race: the engine deadline starts when the report's frame is
+ * written (during the drain), and 50 `setImmediate` turns on a loaded machine
+ * (load average ~190) can outlast the 500 ms budget, so the reply landed after
+ * `onDeadline` had already settled the call — `GP_E_ENGINE_TIMEOUT` on a test
+ * about ordering, not deadlines. The 50-tick ceiling remains only so a regression
+ * (frame never lands) still ends with a named failure instead of a hang.
  */
-async function flushSettled() {
-  for (let i = 0; i < 50; i++) {
+async function drainUntilFrameCount(io, count) {
+  for (let i = 0; i < 50 && io.sent.length < count; i++) {
     await new Promise((resolve) => setImmediate(resolve));
   }
 }
@@ -672,10 +680,15 @@ test("gp_recent_reports aggregates the recorded operations into one report", asy
 
   const recent = TOOL_BY_NAME.get("gp_recent_reports");
   const promise = executeTool(recent, { limit: 5 }, engine, session);
-  await flush();
+  // A single tick can outlast the 500 ms deadline on a loaded machine (load ~220
+  // measured on this round's host): the report's first frame is written during
+  // the tick, and `onDeadline` then settles the call with GP_E_ENGINE_TIMEOUT
+  // before `io.respond` is reached. Drain until the frame is on the wire — the
+  // test answers every reply itself, so the deadline is not what it measures.
+  await drainUntilFrameCount(io, 1);
 
   io.respond(evidenceFrame(OP_A, T3_DIAGNOSIS));
-  await flush();
+  await drainUntilFrameCount(io, 2);
   io.respond(evidenceFrame(OP_B, T3_DIAGNOSIS));
 
   const outcome = await promise;
@@ -744,7 +757,13 @@ test("an abandoned trail turn does not let a report overtake an outstanding act"
   // just for the previous one — otherwise it reads the trail before the act
   // writes it and tells the agent the act never happened, which is the harm the
   // queue exists to prevent.
-  const { engine, io } = makeEngine();
+  //
+  // The deadline is not what this test is about: the 500 ms default is load-bearing
+  // elsewhere (`consumer-consistency.test.mjs`), but here every reply is answered
+  // by the test itself, and on a loaded machine the act's frame can wait longer
+  // than 500 ms before `respondTo` reaches it — a timeout verdict would then be
+  // reported as an ordering failure. Give the replies room.
+  const { engine, io } = makeEngine({ timeoutMs: 5_000 });
   const session = new EvidenceAuditSession();
   const act = TOOL_BY_NAME.get("gp_act");
   const lastEvidence = TOOL_BY_NAME.get("gp_last_evidence");
@@ -773,8 +792,13 @@ test("an abandoned trail turn does not let a report overtake an outstanding act"
   // The report was queued behind the still-outstanding act; the act has now
   // released, so the report's acquire resolves and its frame goes out. That
   // resolution spans several macrotasks, so drain until it lands rather than
-  // counting one tick (see flushSettled).
-  await flushSettled();
+  // counting one tick (see drainUntilFrameCount).
+  await drainUntilFrameCount(io, 3);
+  assert.equal(
+    framesSent(io).length,
+    3,
+    "the report's frame landed within the drain: the turn was released and the read went out",
+  );
   const reportFrame = framesSent(io)[2];
   assert.equal(reportFrame.method, "last_evidence");
   assert.equal(

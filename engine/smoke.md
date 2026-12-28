@@ -2331,3 +2331,19 @@ schema / daemon / mcp-shell）与 tag/Release/registry 两包全对齐 1.31.21�
   与 daemon `--permissions` 读数逐字一致——面板没代测、没借用；developer-tools 卡恒「未验证」不假点亮。
 - **真 daemon 未触碰**：全程隔离 `--state-dir` / `GLASSPANE_STATE_DIR`，真 daemon `~/.glasspane/evidence`
   582 条完好（`ls | wc -l` 实测，前后一致）。
+
+## 2026-12-28 · 发版轮真机核对（1.31.27：长度上限单位统一到码点）
+
+- **`glasspaned --state-dir <隔离根> --permissions`** → rc=0，三张可量席位 accessibility /
+  input-monitoring / screen-recording 均 `granted`，developer-tools 如实 `unverifiable`（TCC 无查询
+  API）；它自陈 `--permissions` reads no state、点名的 root 未被咨询。
+- **`glasspaned --check-developer-tools`** → 该席如实 `denied`（attach/launch 两臂 denied），`next`
+  给出 agent 可执行的人工动作（System Settings > Privacy & Security > Developer Tools 勾选后重跑本命令）。
+- **面板 AX `kAXPressAction` 走查**（debug 构建 + `GLASSPANE_STATE_DIR` 隔离根启动 +
+  `.p4i4_smoke.py --skip-drag`）：面板 AX 树就绪 71 个元素，横幅锚点在场；四卡引导全 PASS——
+  三张已授权卡的徽标「已授权」且按钮已是稳态跳转「在系统设置中查看」、developerTools 卡徽标
+  「未验证」且引导路由 + 面板跳转通过。与 daemon `--permissions` 读数逐字一致——面板没代测、没借用；
+  developer-tools 卡恒「未验证」不假点亮。首次跑因 System Settings 深链上台瞬间 helper 读树超时
+  （60s），重跑即通过（rc=0），非产品卡死（`sample` 实测面板主线程在正常事件循环）。
+- **真 daemon 未触碰**：全程隔离 `--state-dir` / `GLASSPANE_STATE_DIR`，真 daemon `~/.glasspane/evidence`
+  582 条完好（`ls | wc -l` 实测，前后一致）。
