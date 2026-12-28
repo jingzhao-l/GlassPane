@@ -86,23 +86,13 @@ public struct RecipeLoader {
     /// compared `String.count`, which counts **grapheme clusters**, so outside
     /// ASCII it agreed with neither contract side.
     ///
-    /// Aligning with the schema does **not** align with the zod twin, and that is
-    /// the honest limit of this fix: `iterate-kernel/recipe-config` reaches 256
-    /// through `z.string().max(256)`, and JavaScript's `.length` counts **UTF-16
-    /// code units**. For every BMP character — precomposed or decomposed accents,
-    /// CJK, Cyrillic — one code point is one unit, so the two contract sides agree
-    /// and this matches both. For each *astral* character (emoji, rare
-    /// ideographs) zod counts 2 where the schema counts 1, so a name of 256
-    /// U+1F600 is 256 code points for the schema and here, but 512 units for zod:
-    /// accepted on one side, rejected on the other. No unit choice removes that
-    /// disagreement — it is the same set of astral strings whichever side this
-    /// mirrors — and mirroring zod would have meant diverging from the frozen
-    /// schema, which is the cross-language truth surface and a protected path.
-    /// What the grapheme count could not claim is any agreement at all outside
-    /// ASCII, which is why the schema wins.
-    /// Pinned, in both directions, by
-    /// `testNonAsciiNameBoundaryIsCountedInCodePoints` and
-    /// `testAstralNameFollowsTheSchemaAndStillDivergesFromZod`.
+    /// 2026-12-28 改正：此前这里断言"zod 的 `.max(256)` 按 UTF-16 码元计数，所以星平面
+    /// 上 zod 与 schema 分歧"。实测证伪（zod 4.6.7）：`$ZodCheckMaxLength` 走
+    /// `util.codePointLength`，与 JSON Schema 的 `maxLength` 同单位。256 个 emoji 是
+    /// 256 码点——schema 与 zod 都收。`iterate-kernel/recipe-config` 的
+    /// `z.string().max(256)` 与 ajv 的 `maxLength` 在码点单位下同判，没有可记的分歧。
+    /// 钉在 `testNonAsciiNameBoundaryIsCountedInCodePoints` 与
+    /// `testAstralNameFollowsTheSchemaCodePointRule`。
     public static let nameMaxLength = 256
     /// Kernel `RECIPE_MIN_STEPS`.
     public static let minSteps = 1
@@ -216,15 +206,13 @@ public struct RecipeLoader {
             // rejects, which is the one-recipe-two-verdicts defect. The message
             // names the unit it enforced, since "258" is not the number of
             // anything a reader would eyeball in that string.
-            // Other length caps in this target measure a **different** unit, and
-            // that is a decision rather than an accident: `ParamValidation.length`
-            // counts UTF-16 units and `EvidenceModels` measures `summary` in
-            // UTF-16 units, because the contract those two read is the published
-            // validator's (`z.string().max(...)` answers in code units). This file
-            // counts code points because the contract it mirrors is the frozen
-            // schema's `maxLength` (see `nameMaxLength` above, and
-            // `testAstralNameFollowsTheSchemaAndStillDivergesFromZod`, which pins
-            // the divergence on both sides so nobody discovers it as a surprise).
+            // Other length caps in this target measure the **same** unit (code points)
+            // as of 2026-12-28: `ParamValidation.length` counts code points and
+            // `EvidenceModels` measures `summary` and `payload` in code points,
+            // because zod 4.6.7's `.max()` (`util.codePointLength`) and JSON Schema
+            // `maxLength` both count code points. This file counts code points because
+            // the contract it mirrors is the frozen schema's `maxLength` (see
+            // `nameMaxLength` above, and `testAstralNameFollowsTheSchemaCodePointRule`).
             let codePoints = value.unicodeScalars.count
             if codePoints > nameMaxLength {
                 errors.append("'name' is \(codePoints) characters (Unicode code points); maximum is \(nameMaxLength)")

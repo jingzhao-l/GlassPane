@@ -201,18 +201,18 @@ public final class ProjectRegistry {
         guard !displayName.isEmpty else {
             throw GPError(code: .badParams, message: "displayName must not be empty")
         }
-        // A12：单位是 **UTF-16 码元**，不是字素簇。跨语言读者是真的，而且两边都数单位：
-        // `mcp-shell/src/project-registry.ts:413` 用 `z.string().min(1).max(
-        // MAX_DISPLAY_NAME_LENGTH)`（JavaScript 的 `.length` 数码元），`mcp-shell/src/
-        // tools.ts:694` 把同一条以 JSON Schema `maxLength: 256` 发布出去（按码元数）。
-        // `displayName.count` 数簇，于是 256 个组合序列（"e"+U+0301 ×256 = 512 码元）
-        // 在 daemon 这边算 256、在壳与发布面那边算 512：一份契约两个判决，而 daemon
-        // 是最松的那一个——它收下之后写进 projects.json，壳下一次读表就拒整条记录。
+        // A12：单位是 **Unicode 码点**，不是字素簇，也不是 UTF-16 码元。跨语言读者是真的：
+        // `mcp-shell/src/project-registry.ts:439` 用 `z.string().min(1).max(
+        // MAX_DISPLAY_NAME_LENGTH)`，zod 4.6.7 的 `.max` 实测数码点
+        // （`$ZodCheckMaxLength` 走 `util.codePointLength`），`mcp-shell/src/tools.ts:701`
+        // 把同一条以 JSON Schema `maxLength: 256` 发布出去（JSON Schema 规范即码点数）。
+        // 2026-12-28 改正：此前这里按 UTF-16 码元计（`ParamValidation.length`），
+        // 256 个 emoji（256 码点 / 512 码元）会被 daemon 错拒——而壳与发布面都收下。
         // 与 `ParamValidation.length` 同源（同一个函数，不是同一条理由）。
         guard ParamValidation.length(displayName) <= ProjectEntry.maxDisplayNameLength else {
             throw GPError(
                 code: .badParams,
-                message: "displayName exceeds \(ProjectEntry.maxDisplayNameLength) characters (measured in UTF-16 code units, the unit mcp-shell's z.string().max and the published maxLength count; this value is \(ParamValidation.length(displayName)))"
+                message: "displayName exceeds \(ProjectEntry.maxDisplayNameLength) characters (measured in Unicode code points, the unit mcp-shell's z.string().max and the published maxLength count; this value is \(ParamValidation.length(displayName)))"
             )
         }
         guard (bundleId == nil) != (pid == nil) else {
@@ -225,7 +225,7 @@ public final class ProjectRegistry {
             guard ParamValidation.length(bundleId) <= ProjectEntry.maxBundleIdLength else {
                 throw GPError(
                     code: .badParams,
-                    message: "bundleId exceeds \(ProjectEntry.maxBundleIdLength) characters (measured in UTF-16 code units, the same ceiling `attach` reads it back with and `mcp-shell`'s BUNDLE_ID_MAX_LENGTH publishes; this value is \(ParamValidation.length(bundleId)))"
+                    message: "bundleId exceeds \(ProjectEntry.maxBundleIdLength) characters (measured in Unicode code points, the same ceiling `attach` reads it back with and `mcp-shell`'s BUNDLE_ID_MAX_LENGTH publishes; this value is \(ParamValidation.length(bundleId)))"
                 )
             }
         }
@@ -279,7 +279,7 @@ public final class ProjectRegistry {
             guard ParamValidation.length(displayName) <= ProjectEntry.maxDisplayNameLength else {
                 throw GPError(
                     code: .badParams,
-                    message: "displayName exceeds \(ProjectEntry.maxDisplayNameLength) characters (measured in UTF-16 code units, the unit mcp-shell's z.string().max and the published maxLength count; this value is \(ParamValidation.length(displayName)))"
+                    message: "displayName exceeds \(ProjectEntry.maxDisplayNameLength) characters (measured in Unicode code points, the unit mcp-shell's z.string().max and the published maxLength count; this value is \(ParamValidation.length(displayName)))"
                 )
             }
             projects[index].displayName = displayName
@@ -288,7 +288,7 @@ public final class ProjectRegistry {
             guard ParamValidation.length(bundleId) <= ProjectEntry.maxBundleIdLength else {
                 throw GPError(
                     code: .badParams,
-                    message: "bundleId exceeds \(ProjectEntry.maxBundleIdLength) characters (measured in UTF-16 code units, the same ceiling `attach` reads it back with and `mcp-shell`'s BUNDLE_ID_MAX_LENGTH publishes; this value is \(ParamValidation.length(bundleId)))"
+                    message: "bundleId exceeds \(ProjectEntry.maxBundleIdLength) characters (measured in Unicode code points, the same ceiling `attach` reads it back with and `mcp-shell`'s BUNDLE_ID_MAX_LENGTH publishes; this value is \(ParamValidation.length(bundleId)))"
                 )
             }
             projects[index].bundleId = bundleId

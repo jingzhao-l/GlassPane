@@ -9,19 +9,21 @@ enum ParamValidation {
     /// by exports, so it carries the same cap as the selector fields and the
     /// shell's `ExpectSchema` — length-only checks were the gap (P0 §3.3).
     static let expectedMaxLength = 512
-    /// The unit every cap above counts in: UTF-16 code units.
+    /// The unit every cap above counts in: **Unicode code points**.
     ///
-    /// `String.count` counts *grapheme clusters*, and the contract on both other
-    /// sides counts units: `mcp-shell/src/tools.ts:95,124` (`z.string().max(512)`)
-    /// and `kernel/schemas/evidence-pack.schema.json` `$defs.selector.maxLength`
-    /// (JSON Schema defines `maxLength` as the number of UTF-16 code units, and
-    /// the kernel's validator is ajv with `unicode: false`, i.e. the default).
-    /// Counting clusters let the daemon admit a 512-grapheme combining sequence
-    /// (1024 units) that the shell refuses and the frozen schema refuses —
-    /// one contract, three answers, with the daemon's the loosest.
-    /// `RecipeLoader.capped` truncates by *scalar* for the same reason: the unit
-    /// a length check uses has to be the unit the reader counts.
-    static func length(_ value: String) -> Int { value.utf16.count }
+    /// 2026-12-28 改正：此前这里按 UTF-16 码元计（并断言 zod 的 `.max` 与 JSON Schema
+    /// `maxLength` 都按码元）。实测证伪（zod 4.6.7，`$ZodCheckMaxLength` 走
+    /// `util.codePointLength`；JSON Schema 的 `maxLength` 规范即码点数）：`z.string().max(512)`
+    /// 收下 512 个 emoji（512 码点 / 1024 码元），而 `utf16.count` 会错拒；512 个组合序列
+    /// （1024 码点 / 1024 码元）两侧都拒。内核 0.1.26 已把三处上限（summary 截断、payload
+    /// 上限、transcribe payload）统一到 `codePointLength`，Swift 这一侧同一根因：
+    /// `ParamValidation.length` 与 `EvidenceModels` 的 payload 上限都还按码元量。
+    /// 判据：`length(_:)` 数**码点**（与 zod / schema / 内核同单位）；
+    /// `utf16Length(_:)` 数 UTF-16 码元，只给 `NSRange` 与精确 id 长度用（id 模式是纯 ASCII，
+    /// 两种单位在过得了模式的值上同数，见 `matchesWhole`）。
+    static func length(_ value: String) -> Int { value.unicodeScalars.count }
+    /// `NSRange` 与精确长度判定用的 UTF-16 码元数（不是上限单位）。
+    static func utf16Length(_ value: String) -> Int { value.utf16.count }
     static let observeMaxDepthLower = 1
     static let observeMaxDepthUpper = 10
     static let stepsLower = 1
@@ -73,14 +75,18 @@ enum ParamValidation {
     /// 带换行的名字；而 `EvidenceStore.isEntryName` 用**长度**认名字，认不出自己刚写下的
     /// 那一个——`clear()`、两种 prune 与 `stats()` 全部跳过它，一次写进去、永远删不掉。
     ///
-    /// 判据两条，都是量出来的东西：先按 `length(_:)`（UTF-16 码元，与 `isEntryName` 同一
+    /// 判据两条，都是量出来的东西：先按 `utf16Length(_:)`（UTF-16 码元，与 `isEntryName` 同一
     /// 单位）比精确长度，再要求匹配覆盖整条串（`location == 0 && length == 全长`）。后者
     /// 单独就能挡掉行首/行中/行尾的换行，前者挡掉"多一个字节"的一切形态，并与
     /// `isEntryName` 同源——这一个函数现在同时服务 `requireOperationId`、
     /// `requireSnapshotId`、`EvidenceStore.isEntryName` 与 `EvidenceModels` 的两处
     /// `validateInvariants`，所以"参数侧 Accepted"和"档案侧认得"不可能再各判一次。
+    ///
+    /// 长度**上限**（`length(_:)`）数码点，但 `NSRange` 与精确 id 长度数的是 UTF-16 码元：
+    /// `NSRange(location:length:)` 的单位是 UTF-16 码元，拿码点数当 range 长度会把星平面
+    /// 文本的匹配范围截短。id 模式是纯 ASCII，两种单位在过得了模式的值上同数。
     static func matchesWhole(_ value: String, regex: NSRegularExpression) -> Bool {
-        let units = length(value)
+        let units = utf16Length(value)
         guard let match = regex.firstMatch(
             in: value, range: NSRange(location: 0, length: units)
         ) else { return false }
@@ -89,9 +95,9 @@ enum ParamValidation {
 
     /// 同上，再加一条"长度必须正好是 `utf16Length` 个 UTF-16 码元"。
     static func matchesWhole(
-        _ value: String, regex: NSRegularExpression, utf16Length: Int
+        _ value: String, regex: NSRegularExpression, utf16Length exactUnits: Int
     ) -> Bool {
-        length(value) == utf16Length && matchesWhole(value, regex: regex)
+        Self.utf16Length(value) == exactUnits && matchesWhole(value, regex: regex)
     }
 
     static func matchesOperationId(_ value: String) -> Bool {
@@ -108,7 +114,7 @@ enum ParamValidation {
     /// 必须是能读出来的事实，因为那正是本条缺陷的形状，而一句 `must match ^op_…$`
     /// 对着一个 30 码元的值说"匹配这个 29 码元的模式"，等于让读者去猜。
     private static func idShapeNote(_ value: String, expectedUTF16Length: Int) -> String {
-        let units = length(value)
+        let units = utf16Length(value)
         let measurement = "this value measures \(units) UTF-16 units, the pattern is exactly \(expectedUTF16Length)"
         // `contains("\n")` rather than a `unicodeScalars.contains { $0 == "\n" || … }`:
         // the scalar closure above made the whole expression un-inferable in time,

@@ -417,6 +417,41 @@ final class DailyRound20261022VerdictTests: XCTestCase {
         ))
     }
 
+    /// `payload` 的规范长度上限（`PAYLOAD_MAX_CANONICAL_LENGTH = 8192`）按**码点**计
+    /// （内核 0.1.26 把 `canonical.length` 改成 `codePointLength(canonical)`，zod 4.6.7 与
+    /// JSON Schema 同口径）。2026-12-28 新增：此前 Swift 按 `canonical.utf16.count` 量，
+    /// 5000 个 emoji 的 payload（5000 码点 / 10008 码元）会被错拒——一个契约两个判决。
+    ///
+    /// REVERSE：把 `canonical.unicodeScalars.count` 换回 `canonical.utf16.count` →
+    /// 「5000 emoji 的 payload」那条红（内核收下 5008 码点，旧代码按 10008 码元拒掉）。
+    func testPayloadBoundIsCountedInCodePointsAsTheKernelCountsIt() throws {
+        let fixture = try JSONSerialization.jsonObject(
+            with: KernelFixtures.data("decision-log-entry.ok-01.json")
+        )
+        var object = try XCTUnwrap(fixture as? [String: Any])
+        object["payload"] = ["k": String(repeating: "\u{1F600}", count: 5000)]
+        let data = try JSONSerialization.data(withJSONObject: object)
+        let canonical = JSONValue.object(["k": .string(String(repeating: "\u{1F600}", count: 5000))])
+            .canonicalJSONText
+        XCTAssertEqual(canonical.unicodeScalars.count, 5008, "5000 emoji + 8 ASCII = 5008 码点")
+        XCTAssertEqual(canonical.utf16.count, 10008, "UTF-16 码元数是 10008")
+        XCTAssertNoThrow(
+            try DecisionLogEntry.decodeAndValidate(data),
+            "5008 码点的 payload 内核收下（zod codePointLength），Swift 必须同判"
+        )
+
+        // 越界一个码点：8193 码点（8193 个 emoji + 8 ASCII）。
+        var over = object
+        over["payload"] = ["k": String(repeating: "\u{1F600}", count: 8185)]
+        let overData = try JSONSerialization.data(withJSONObject: over)
+        XCTAssertThrowsError(try DecisionLogEntry.decodeAndValidate(overData)) { error in
+            guard case .payloadTooLong(let reported) = error as? DecisionLogEntryError else {
+                return XCTFail("应为 payloadTooLong，实际：\(String(describing: error))")
+            }
+            XCTAssertEqual(reported, 8193, "报文报的必须是码点数：\(reported)")
+        }
+    }
+
     /// `dimension.count` 这条我核对过（REVERSE 无关，是把核对写进代码）：
     /// `dimensionRegex` 与内核的 `DIMENSION_ID_PATTERN` 是同一串字符类
     /// `^[a-z0-9]+(?:-[a-z0-9]+)*$`——能过闸的串只可能由 `a`…`z`、`0`…`9`、`-` 组成，

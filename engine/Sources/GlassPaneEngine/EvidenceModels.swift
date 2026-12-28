@@ -247,36 +247,38 @@ public struct CrashSignal: Codable, Equatable {
 // MARK: - Producer-side field bounds
 
 /// Every length rule the frozen evidence contract states, in the unit it states
-/// it in. `kernel/schemas/evidence-pack.schema.json` counts `maxLength` in UTF-16
-/// code units and `mcp-shell/src/tools.ts` counts `z.string().max()` in the same
-/// units; `kernel/dist/evidence-pack.js:216-228` names the resulting mismatch as
-/// a producer bug ("the Swift writer counts `Character`s and never bounds these
-/// fields"), and a pack that trips it is refused *after* the daemon answered
-/// `evidencePersisted: true`. So the bytes are bounded where the bytes are made.
+/// it in. `kernel/schemas/evidence-pack.schema.json` counts `maxLength` in
+/// **Unicode code points** (JSON Schema `maxLength` semantics), and
+/// `mcp-shell/src/tools.ts` counts `z.string().max()` in the same unit (zod 4.6.7
+/// `$ZodCheckMaxLength` uses `util.codePointLength`); `kernel/dist/evidence-pack.js`
+/// names the remaining producer-side divergence (Swift counting a different unit).
+/// 2026-12-28 改正：此前这里按 UTF-16 码元截断，而契约按码点计数——600 个 emoji
+/// （600 码点 / 1200 码元）是 schema 收下的合法值，却会被 `bounded` 错截成
+/// "… (1200 UTF-16 units total)"，一份契约两个判决。现在按码点截。
 ///
 /// Clipping is always said out loud: a truncated value that looks complete is
 /// the same dishonesty in a smaller font, and the reader has to be able to tell
 /// "the probe reported 4 KiB and the archive kept the head" from "the probe
 /// reported exactly this". Same rule `RecipeLoader.capped` applies to error text.
 enum ArchiveFieldBounds {
-    static let stateKeyMaxUTF16Units = 512
-    static let stateValueMaxUTF16Units = 1024
-    static let handlerFileMaxUTF16Units = 512
-    static let probeVersionMaxUTF16Units = 64
+    static let stateKeyMaxCodePoints = 512
+    static let stateValueMaxCodePoints = 1024
+    static let handlerFileMaxCodePoints = 512
+    static let probeVersionMaxCodePoints = 64
 
-    /// `value`, in UTF-16 units, cut to `limit` with the elision named.
-    static func bounded(_ value: String, maxUTF16Units limit: Int) -> String {
-        let units = Array(value.utf16)
-        guard units.count > limit else { return value }
-        let marker = Array("… (\(units.count) UTF-16 units total)".utf16)
-        // Keep at least one unit of the value itself: `key` and `file` carry
+    /// `value`, in Unicode code points, cut to `limit` with the elision named.
+    static func bounded(_ value: String, maxCodePoints limit: Int) -> String {
+        let scalars = Array(value.unicodeScalars)
+        guard scalars.count > limit else { return value }
+        let marker = "… (\(scalars.count) code points total)"
+        let markerPoints = marker.unicodeScalars.count
+        // Keep at least one code point of the value itself: `key` and `file` carry
         // `minLength: 1`, and an empty clipped value would read as "there was
         // nothing here" rather than "this was clipped from N".
-        var kept = Array(units.prefix(max(1, limit - marker.count)))
-        // Never cut a surrogate pair in half — an orphaned half is not a
-        // character, and no JSON reader can be asked what it means.
-        if let last = kept.last, (0xD800...0xDBFF).contains(last) { kept.removeLast() }
-        return String(decoding: kept, as: UTF16.self) + String(decoding: marker, as: UTF16.self)
+        let keep = max(1, limit - markerPoints)
+        var kept = String.UnicodeScalarView()
+        kept.append(contentsOf: scalars.prefix(keep))
+        return String(kept) + marker
     }
 }
 
@@ -289,7 +291,7 @@ public struct HandlerRef: Codable, Equatable {
 
     public init(file: String, line: Int) {
         // §2.2 wire text of arbitrary length, `maxLength: 512` in the schema.
-        self.file = ArchiveFieldBounds.bounded(file, maxUTF16Units: ArchiveFieldBounds.handlerFileMaxUTF16Units)
+        self.file = ArchiveFieldBounds.bounded(file, maxCodePoints: ArchiveFieldBounds.handlerFileMaxCodePoints)
         self.line = line
     }
 }
@@ -322,7 +324,7 @@ public struct HandlerProbeSignal: Codable, Equatable {
     public init(probeVersion: String, hitCount: Int, handlers: [HandlerRef], lateCount: Int = 0) {
         // `maxLength: 64`, same $defs block as `handlers[].file`.
         self.probeVersion = ArchiveFieldBounds.bounded(
-            probeVersion, maxUTF16Units: ArchiveFieldBounds.probeVersionMaxUTF16Units
+            probeVersion, maxCodePoints: ArchiveFieldBounds.probeVersionMaxCodePoints
         )
         self.hitCount = hitCount
         self.distinctHandlersInWindow = handlers.count
@@ -370,8 +372,8 @@ public enum StateDiffSource: String, Codable {
 }
 
 /// One before/after pair; values are canonical strings, bounded on the way in
-/// by the unit the frozen schema counts (`maxLength: 1024`, UTF-16 units) with
-/// any elision said out loud — the probe side's "≤1 KiB" rule was never
+/// by the unit the frozen schema counts (`maxLength: 1024`, Unicode code points)
+/// with any elision said out loud — the probe side's "≤1 KiB" rule was never
 /// enforceable from here, so an oversized frame used to be archived verbatim and
 /// then refused by the published reader.
 public struct StateEntry: Codable, Equatable {
@@ -380,9 +382,9 @@ public struct StateEntry: Codable, Equatable {
     public let after: String
 
     public init(key: String, before: String, after: String) {
-        self.key = ArchiveFieldBounds.bounded(key, maxUTF16Units: ArchiveFieldBounds.stateKeyMaxUTF16Units)
-        self.before = ArchiveFieldBounds.bounded(before, maxUTF16Units: ArchiveFieldBounds.stateValueMaxUTF16Units)
-        self.after = ArchiveFieldBounds.bounded(after, maxUTF16Units: ArchiveFieldBounds.stateValueMaxUTF16Units)
+        self.key = ArchiveFieldBounds.bounded(key, maxCodePoints: ArchiveFieldBounds.stateKeyMaxCodePoints)
+        self.before = ArchiveFieldBounds.bounded(before, maxCodePoints: ArchiveFieldBounds.stateValueMaxCodePoints)
+        self.after = ArchiveFieldBounds.bounded(after, maxCodePoints: ArchiveFieldBounds.stateValueMaxCodePoints)
     }
 }
 
@@ -1029,7 +1031,7 @@ public extension DecisionLogEntry {
             // 已经过了模式判定的串上（两条 guard 在同一个 `&&` 里，短路顺序就是理由），
             // 所以这里没有可分裂的输入。`kind`/`entryId`/`operationId`/`createdAt`/
             // `prevEntryHash` 同一形状。真正需要统一单位的是**能装非 ASCII** 的那几个：
-            // `summary`（下面按 UTF-16 判）与 `ProjectRegistry` 的 `displayName`
+            // `summary`（按码点判）与 `ProjectRegistry` 的 `displayName`
             // （A12 修的那一处，读者是 `z.string().max(256)`）。
             // 钉在 `Qoder20261024EngineStorageTests` 的 dimension 那条测试上。
             guard Self.matches(Self.dimensionRegex, dimension), dimension.count <= Self.dimensionMaxLength else {
@@ -1043,9 +1045,17 @@ public extension DecisionLogEntry {
             // `canonicalJson` disagreed on numbers, so the bound was computed on bytes that are
             // not the ones the chain hashes. `JSONValue.canonicalJSONText` is that one outlet,
             // so this check no longer holds a second writer.
+            // 2026-12-28 改正：单位是 **Unicode 码点**，不是 UTF-16 码元。内核 0.1.26 把
+            // `decision-log-entry` 的 payload 上限从 `canonical.length` 改成了
+            // `codePointLength(canonical)`（`kernel` 侧提交 50145da7），zod 4.6.7 的
+            // `.max` 与 JSON Schema `maxLength` 同口径。5000 个 emoji 的 payload
+            // （5000 码点 / 10000 码元）内核收下，而 `utf16.count` 会错拒——一个契约两个判决。
+            // 12-23 的台账写过"payload 侧不改，实测内核 payload 用 canonical.length"，
+            // 那条实测基于 0.1.25；0.1.26 起已不成立。
             let canonical = payload.canonicalJSONText
-            guard canonical.utf16.count <= Self.payloadMaxCanonicalLength else {
-                throw DecisionLogEntryError.payloadTooLong(canonical.utf16.count)
+            let payloadPoints = canonical.unicodeScalars.count
+            guard payloadPoints <= Self.payloadMaxCanonicalLength else {
+                throw DecisionLogEntryError.payloadTooLong(payloadPoints)
             }
         }
     }

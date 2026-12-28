@@ -148,7 +148,7 @@ final class ProjectRegistryTests: XCTestCase {
         defer { try? FileManager.default.removeItem(atPath: path) }
 
         let registry = ProjectRegistry(filePath: path)
-        // UTF-16 code units 是计数单位（`ParamValidation.length`），512 个 ASCII 字符正好越界一。
+        // Unicode code points 是计数单位（`ParamValidation.length`），512 个 ASCII 字符正好越界一。
         let overlong = String(repeating: "a", count: ProjectEntry.maxBundleIdLength + 1)
         XCTAssertThrowsError(try registry.create(displayName: "X", bundleId: overlong, now: { self.testDate })) { error in
             let gpError = error as! GPError
@@ -759,9 +759,9 @@ final class RecipeLoaderTests: XCTestCase {
     /// points** column (checked against the ajv build the kernel suite itself runs:
     /// `limitLength.js` calls `ucs2length`, which folds each surrogate pair), and
     /// that is now the column this validator follows. `String.count` reads the
-    /// *grapheme* column, and zod's `.max()` reads the **UTF-16** one — see
-    /// `testAstralNameFollowsTheSchemaAndStillDivergesFromZod` for the row where
-    /// following the schema therefore still disagrees with zod. The existing
+    /// *grapheme* column. 2026-12-28 改正：此前的注释写"zod's `.max()` reads the
+    /// **UTF-16** one"——实测证伪，zod 4.6.7 按码点计数。见
+    /// `testAstralNameFollowsTheSchemaCodePointRule`。The existing
     /// `testNameLengthBoundary` could never see any of this: its literal is ASCII,
     /// where all three columns are equal.
     func testNonAsciiNameBoundaryIsCountedInCodePoints() {
@@ -809,25 +809,20 @@ final class RecipeLoaderTests: XCTestCase {
         )
     }
 
-    /// The part this fix does **not** close, pinned instead of merely asserted in
-    /// a comment: astral characters are where the schema and the zod twin disagree
-    /// with each other, so matching the schema means *not* matching zod.
-    /// 256 × U+1F600 is 256 graphemes, 256 code points and 512 UTF-16 code units;
-    /// the schema (ajv's code-point `maxLength`) and this validator accept it,
-    /// while `z.string().max(256)` in `iterate-kernel/recipe-config` counts the 512
-    /// units and rejects. The disagreement therefore sits inside the kernel
-    /// its own `assertBothSidesAccept` helper would fail on this input — and
-    /// closing it means editing a protected path, not this file. What this test
-    /// records is which side the engine mirrors, so a later reader cannot mistake
-    /// the code-point rule for a three-way unification that never happened.
-    func testAstralNameFollowsTheSchemaAndStillDivergesFromZod() {
+    /// 2026-12-28 改正：此测试原名 `testAstralNameFollowsTheSchemaAndStillDivergesFromZod`，
+    /// 断言"zod 的 `.max(256)` 按 UTF-16 码元计数，所以 256 个 emoji 被 zod 拒、被 schema 收"。
+    /// 实测证伪（zod 4.6.7）：`$ZodCheckMaxLength` 走 `util.codePointLength`，256 个 emoji
+    /// 是 256 码点——zod 与 schema 都收。`iterate-kernel/recipe-config` 的
+    /// `z.string().max(256)` 与 ajv 的 `maxLength` 在码点单位下同判，没有分歧可记。
+    /// 这条仍钉住引擎跟随 schema 的码点判据：256 emoji 收、257 拒。
+    func testAstralNameFollowsTheSchemaCodePointRule() {
         let emoji = String(repeating: "\u{1F600}", count: RecipeLoader.nameMaxLength)
         XCTAssertEqual(emoji.count, 256, "grapheme clusters")
         XCTAssertEqual(emoji.unicodeScalars.count, 256, "code points — the schema's unit, and this one")
-        XCTAssertEqual(Array(emoji.utf16).count, 512, "UTF-16 code units — zod's unit, deliberately not ours")
+        XCTAssertEqual(Array(emoji.utf16).count, 512, "UTF-16 code units — not the unit any side counts")
         XCTAssertTrue(
             RecipeLoader.validate(json(recipe(name: emoji, steps: [step()]))).valid,
-            "the schema's verdict governs; zod would answer 512 > 256 and reject"
+            "256 emoji is 256 code points — the schema and zod 4.6.7 both accept it"
         )
         // One code point past the cap fails for every unit, which is the only
         // part of this boundary where all three languages agree.

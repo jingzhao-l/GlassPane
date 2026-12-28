@@ -254,16 +254,21 @@ final class Qoder20261024EngineStorageTests: XCTestCase {
     // MARK: - A12: the unit a length cap counts
 
     /// Cross-language readers are real, which is what makes this a defect rather
-    /// than a style choice: `mcp-shell/src/project-registry.ts:413` applies
-    /// `z.string().max(256)` (JavaScript `.length` = UTF-16 units) and
-    /// `mcp-shell/src/tools.ts:694` publishes `maxLength: 256` for the same field.
+    /// than a style choice: `mcp-shell/src/project-registry.ts:439` applies
+    /// `z.string().max(256)` (zod 4.6.7 counts **code points** via
+    /// `util.codePointLength`) and `mcp-shell/src/tools.ts:701` publishes
+    /// `maxLength: 256` for the same field (JSON Schema counts code points).
+    ///
+    /// 2026-12-28 改正：此前这里断言 UTF-16 码元（并称 zod 的 `.max` 数码元）。实测
+    /// 证伪：256 个 emoji（256 码点 / 512 码元）两侧都收，而旧代码按 512 码元错拒。
+    /// 组合序列 256 个是 512 码点——两侧都拒。
     ///
     /// REVERT → red at `XCTAssertThrowsError` (grapheme `String.count` said 256).
-    func testDisplayNameCapCountsUtf16UnitsLikeThePublishedReader() throws {
+    func testDisplayNameCapCountsCodePointsLikeThePublishedReader() throws {
         let registry = ProjectRegistry(filePath: TestSandbox.filePath("a12-display-name"))
         let combining = String(repeating: "e\u{0301}", count: ProjectEntry.maxDisplayNameLength)
         XCTAssertEqual(combining.count, 256, "fixture premise: 256 grapheme clusters")
-        XCTAssertEqual(combining.utf16.count, 512, "…and 512 UTF-16 code units")
+        XCTAssertEqual(combining.unicodeScalars.count, 512, "…and 512 Unicode code points")
         XCTAssertThrowsError(
             try registry.create(displayName: combining, bundleId: "com.example.a12"),
             "a name the shell and the published schema refuse must not be admitted here"
@@ -271,7 +276,7 @@ final class Qoder20261024EngineStorageTests: XCTestCase {
             let gpError = try! XCTUnwrap(error as? GPError)
             XCTAssertEqual(gpError.code, .badParams)
             XCTAssertTrue(
-                gpError.message.contains("UTF-16 code units"),
+                gpError.message.contains("Unicode code points"),
                 "the refusal has to name the unit it judged in: \(gpError.message)"
             )
         }
@@ -281,6 +286,14 @@ final class Qoder20261024EngineStorageTests: XCTestCase {
         let atCap = String(repeating: "n", count: ProjectEntry.maxDisplayNameLength)
         let entry = try registry.create(displayName: atCap, bundleId: "com.example.a12b")
         XCTAssertEqual(entry.displayName, atCap)
+
+        // 星平面 256 个 emoji = 256 码点：契约收下，daemon 不许错拒。
+        let emojiAtCap = String(repeating: "\u{1F600}", count: ProjectEntry.maxDisplayNameLength)
+        XCTAssertEqual(emojiAtCap.unicodeScalars.count, 256, "fixture premise: 256 code points")
+        XCTAssertEqual(emojiAtCap.utf16.count, 512, "…and 512 UTF-16 code units")
+        let emojiEntry = try registry.create(displayName: emojiAtCap, bundleId: "com.example.a12c")
+        XCTAssertEqual(emojiEntry.displayName, emojiAtCap,
+                       "256 emoji is 256 code points — the published reader accepts it")
 
         // `update` 同一条判据（从前是两处 `String.count`）。
         XCTAssertThrowsError(try registry.update(projectId: entry.projectId, displayName: combining))
