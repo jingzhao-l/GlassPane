@@ -52,6 +52,7 @@
 | `brand-surface` | 绿 | lineage 9733（基线 9733）、3358 文件（不变）；正向对照 8/8 |
 | `hook-liveness` | 绿 | 21 hook 无 drift；2/2 绑定位解析且仍名其 hook |
 | `tool-surface` | 绿（棘轮） | 面 A 21.18%、面 B 23.95%（均过 10% 上限，crossing 已花、LOC 棘轮守） |
+| `release-artifact --check` | 绿 | 1 agreement / 1 tolerated lag（SYNCLOG 69 行 `△`）/ 0 problem；split-main == trunk 子树 |
 | `packages/opencode` typecheck | 绿 | `tsgo --noEmit` 无错 |
 | 固定点测试（4 文件） | 绿 | 147 pass / 3 skip（Windows）/ 0 fail @ 30s 超时（首跑用默认 5s 有 2 条 5 MiB 载荷超时假红，复跑 30s 全绿） |
 | `packages/opencode` 全套件 | **非全绿，非本轮回归** | 4036 pass / 22 skip / 1 todo / **102 fail**（4161 测试、291 文件、1406s）。逐类核：**4 条确定性失败是上游品牌对不上分叉**——`attention.test.ts` 期望 `opencode.default` 但分叉产出 `glasspane-harness.default`、`help-snapshots` 期望 `opencode acp` 但产出 `glasspane-harness acp`、`initialize-auth.test.ts` 期望 `opencode-login` 但产出 `harness-login`（×2）。这三份测试文件与快照经 `git diff 0eef4730 HEAD` 证实**与基线逐字相同**（`0eef4730` 是本轮改动前的父提交），失败纯由分叉品牌（`glasspane-harness`/`harness`）引起 = **预先存在、非本轮引入**。其余 ~98 条是 `run-process` 子进程套件的**负载假红**：并行 291 文件争抢下超时，逐条隔离复跑全绿（`exits nonzero promptly`、`--format json`、`rejects requested permissions` 等均过）。本轮新增/改动的 4 个固定点测试文件（session-data/tui/publish-shape/glasspane-surface）**全部通过**，无回归 |
@@ -60,8 +61,9 @@
 
 | 格 | 实测 |
 | --- | --- |
-| split main | `e0339b03`（tag 之后已再推一次搬运，见收口） |
-| tag `v0.15.32` | `1b70b46d`，签名、已推 split 仓 |
+| 发布 commit | `b4a5b8d9`，其 split = `e0339b03` = tag commit |
+| split main | 收口后 `101c64b8`（SYNCLOG 台账随收口推一次，见收口）；`release-artifact --check` 绿：split-main == trunk 子树，artifact 仅 SYNCLOG 落后属 `△` 容忍 |
+| tag `v0.15.32` | `1b70b46d`（== `e0339b03` 的树 `491ae568`），签名、已推 split 仓 |
 | GitHub Release | 非 draft、6 资产；SHA256SUMS 与 API `assets[].digest` 逐字核；`.asc` 指纹 = install.sh 锚定那条 |
 | npm 三包 | `glasspane-harness` / `-darwin-arm64` / `-darwin-x64` 均 `0.15.32`；verify-published 绿；端到端 `install.sh --version 0.15.32` 装出 `--version -> 0.15.32` |
 
