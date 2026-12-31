@@ -71,6 +71,8 @@
 | --- | --- | --- |
 | 非 CI 的 `publish.ts` 拒绝发 provenance 缺失包 | README/manifest 声明 provenance 是每个 release 的承诺；OIDC token 只有 CI runner 有；笔记本发会静默降级 | 删除 `publish.ts` 中 `provenanceRefusal` 调用与 `publish-shape.ts` 的 `provenanceRefusal` 导出 |
 
+## 2026-12-27 · patch 0.15.31 —— 收口 iterate-kernel 0.1.27 追平发布形态 + 三处正确性修复
+
 ### 〇、本轮性质与号是怎么花的
 
 无人值守每日审查（10:30 线）。**开工 HEAD `a2721ea3` 是 12-27 主仓轮（07:30 线）的审查台账**，
