@@ -20,6 +20,23 @@ interface MigrateInput {
 }
 
 /**
+ * Where the migrated `tui.json` goes for a given source file.
+ *
+ * Upstream writes it next to the source (`path.dirname(file)`). That is right for a file in the
+ * project root and wrong for a legacy `.opencode/` directory: this product keeps `.opencode` as a
+ * READ-compat target only (`product.json → repoLayout.compatReadDirs`), and every other write path
+ * lands in `.glasspane-harness` (`plugin/install.ts`, `cli/cmd/agent.ts`, `session/session.ts`,
+ * `plugin/tui/runtime.ts`). Writing a brand-new `tui.json` into `.opencode/` handed the legacy
+ * directory a file the product just created — so the rule "writes land in the product directory"
+ * was true everywhere except the one migration path a legacy checkout actually exercises.
+ */
+function migrationTarget(file: string): string {
+  const dir = path.dirname(file)
+  if (path.basename(dir) === ".opencode") return path.join(path.dirname(dir), ".glasspane-harness", "tui.json")
+  return path.join(dir, "tui.json")
+}
+
+/**
  * Migrates tui-specific keys (theme, keybinds, tui) from opencode.json files
  * into dedicated tui.json files. Migration is performed per-directory and
  * skips only locations where a tui.json already exists.
@@ -44,7 +61,7 @@ export async function migrateTuiConfig(input: MigrateInput) {
     const tui = extracted.tui ? normalizeTui(extracted.tui) : undefined
     if (extracted.theme === undefined && extracted.keybinds === undefined && !tui) continue
 
-    const target = path.join(path.dirname(file), "tui.json")
+    const target = migrationTarget(file)
     const targetExists = await Filesystem.exists(target)
     if (targetExists) continue
 

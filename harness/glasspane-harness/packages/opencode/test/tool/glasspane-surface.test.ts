@@ -131,7 +131,10 @@ describe("what the model reads on the failure path", () => {
   test("a refusal carries the engine's three fields, and nothing this surface invented", () => {
     const error: Daemon.DaemonError = { code: "GP_E_NO_EVIDENCE", message: "the archive is empty", remedy: "call gp_last_evidence" }
     const result = refused("gp_last_evidence", "last_evidence", error)
-    expect(result.output).toBe("the archive is empty\nremedy: call gp_last_evidence")
+    // The code leads the string the model actually reads (rule 2: error codes go into `output`).
+    // A refusal that dropped it left the model holding a message with no handle on the failure.
+    expect(result.output).toBe("GP_E_NO_EVIDENCE: the archive is empty\nremedy: call gp_last_evidence")
+    expect(result.output.startsWith(`${error.code}: `)).toBe(true)
     expect(result.metadata).toMatchObject({
       ok: false,
       code: "GP_E_NO_EVIDENCE",
@@ -717,7 +720,7 @@ describe("what the capability gate says when hello could not answer", () => {
       remedy: "the engine's own remedy",
       result: null,
     })
-    expect(blocked?.output).toBe("the engine's own words\nremedy: the engine's own remedy")
+    expect(blocked?.output).toBe("GP_E_ENGINE_TIMEOUT: the engine's own words\nremedy: the engine's own remedy")
     expect(blocked?.title).toBe("gp_act: GP_E_ENGINE_TIMEOUT")
   })
 

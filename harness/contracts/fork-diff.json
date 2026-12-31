@@ -2,11 +2,11 @@
   "baseTag": "v1.18.32",
   "forkPath": "harness/glasspane-harness",
   "referenceClone": ".external/opencode",
-  "observedAt": "2026-12-27",
+  "observedAt": "2026-12-31",
   "refFiles": 6632,
   "counts": {
-    "identical": 4623,
-    "edited": 301,
+    "identical": 4622,
+    "edited": 302,
     "added": 143,
     "deleted": 1708
   },
@@ -225,6 +225,7 @@
     "packages/opencode/test/cli/import.test.ts",
     "packages/opencode/test/cli/run/session-data.test.ts",
     "packages/opencode/test/config/config.test.ts",
+    "packages/opencode/test/config/tui.test.ts",
     "packages/opencode/test/config/v2-compat.test.ts",
     "packages/opencode/test/fixture/config.ts",
     "packages/opencode/test/installation/installation.test.ts",
@@ -2932,7 +2933,7 @@
     {
       "file": "packages/opencode/src/cli/cmd/run/session-data.ts",
       "upstreamHash": "03951ec4c9e1ab8bc869091cf73b61cfcd2846ac",
-      "forkHash": "80ef54f8326512f174ee0836bcaefbb094234895"
+      "forkHash": "490f94d831a3f9333013486e7fc999ba1fd7d0d3"
     },
     {
       "file": "packages/opencode/src/cli/cmd/run/trace.ts",
@@ -2997,12 +2998,12 @@
     {
       "file": "packages/opencode/src/config/tui-migrate.ts",
       "upstreamHash": "6ca254311e3bb8101a15feef9d429ae40dc2a4e7",
-      "forkHash": "a4beaad15027a3df245d6764f36341481051e722"
+      "forkHash": "dfdecf765187b3c1793b92e6618dad267535075c"
     },
     {
       "file": "packages/opencode/src/config/tui.ts",
       "upstreamHash": "8f503751f379447d4b73ed901f35f18166fda95a",
-      "forkHash": "f925d11025a9c662d8bc50433714f1e8ed189eaf"
+      "forkHash": "38d73afb7faeab89a57ef8c09e77801153b5b3ff"
     },
     {
       "file": "packages/opencode/src/effect/app-runtime.ts",
@@ -3222,12 +3223,17 @@
     {
       "file": "packages/opencode/test/cli/run/session-data.test.ts",
       "upstreamHash": "b685fb679f306238c4a733e1bddfdde786be88da",
-      "forkHash": "1b2595d62a758176674964a8652120d42d0f8989"
+      "forkHash": "16d247aa293f026f20ac8a742f70d8e4a32548ce"
     },
     {
       "file": "packages/opencode/test/config/config.test.ts",
       "upstreamHash": "8d5baede50fdb357619c6564942047eabc84275a",
       "forkHash": "f28745b25cf5d0628643a03fa28dadc83cd828e6"
+    },
+    {
+      "file": "packages/opencode/test/config/tui.test.ts",
+      "upstreamHash": "cc43cf4e55dee0a95c599289f92019df483b0be1",
+      "forkHash": "a56ec0a666fe0841326d682fb932d8a81cb2ea68"
     },
     {
       "file": "packages/opencode/test/config/v2-compat.test.ts",
@@ -3990,7 +3996,7 @@
     },
     {
       "file": "packages/opencode/src/tool/glasspane/index.ts",
-      "forkHash": "5064a45ae2260cf83b4554c364b96c6de967d3e2"
+      "forkHash": "634967854c5cee06de622ecad902c6497017eb89"
     },
     {
       "file": "packages/opencode/src/tool/glasspane/kernel.ts",
@@ -4178,7 +4184,7 @@
     },
     {
       "file": "packages/opencode/test/tool/glasspane-surface.test.ts",
-      "forkHash": "55c87b3ef31dd91e864eeddf7812a4d5b7f9057f"
+      "forkHash": "746a7346cb9569b028b261cbdf881369aa0f691e"
     },
     {
       "file": "packages/opencode/test/tool/glasspane-websearch-boundary.test.ts",

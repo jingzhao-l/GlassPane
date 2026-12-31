@@ -170,8 +170,14 @@ const loadState = Effect.fn("TuiConfig.loadState")(function* (ctx: { directory: 
 
   // Every config dir we may read from: global config dir, any `.opencode`
   // folders between cwd and home, and OPENCODE_CONFIG_DIR.
+  // [gp] The first `directories` is passed to the migration so it knows which
+  // legacy configs to sweep. Migration can create `.glasspane-harness` (the
+  // product dir) where only a legacy `.opencode` existed, so the read set is
+  // recomputed after it — otherwise a just-migrated `tui.json` lands in a dir
+  // the read loop never visits and is silently dropped for this call.
   const directories = yield* ConfigPaths.directories(ctx.directory)
   yield* Effect.promise(() => migrateTuiConfig({ directories, cwd: ctx.directory }))
+  const readDirs = yield* ConfigPaths.directories(ctx.directory)
 
   const projectFiles = Flag.OPENCODE_DISABLE_PROJECT_CONFIG ? [] : yield* ConfigPaths.files("tui", ctx.directory)
 
@@ -201,7 +207,7 @@ const loadState = Effect.fn("TuiConfig.loadState")(function* (ctx: { directory: 
   // walking up the tree. Also returned below so callers can install plugin
   // dependencies from each location.
   // [gp] Either directory name is a project config dir.
-  const dirs = unique(directories).filter(
+  const dirs = unique(readDirs).filter(
     (dir) => dir.endsWith(".opencode") || dir.endsWith(".glasspane-harness") || dir === Flag.OPENCODE_CONFIG_DIR,
   )
 

@@ -140,7 +140,12 @@ export function refused(
 ): Tool.ExecuteResult {
   return {
     title: `${tool}: ${error.code}`,
-    output: `${error.message}\nremedy: ${error.remedy}`,
+    // The code leads the model-facing string too, not only `title`/`metadata`: rule 2 at the top
+    // of this file says error codes and remedies go into `output`, because `output` is the only
+    // thing the model reads. The TUI row renders `${tool} ${code}` and the headless `run`
+    // renderer renders `${code}: ${message}` — this line is the third face of the same refusal,
+    // and it was the one still dropping the code.
+    output: `${error.code}: ${error.message}\nremedy: ${error.remedy}`,
     // `provider: null` is in the object literal, not a parameter: after 2026-11-04 there is
     // no way for a caller to hand attribution to a refusal, so the invariant "a refusal
     // claims no provider" is a property of this function rather than a convention every one

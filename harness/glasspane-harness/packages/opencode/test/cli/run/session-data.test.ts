@@ -672,6 +672,41 @@ describe("run session data", () => {
     expect(commits.some((c) => c.toolState === "completed")).toBe(false)
   })
 
+  // Same absence, one field further out: a completed `gp_*` part that carries no `metadata` at
+  // all. The TUI normalises it (`props.part.state.metadata ?? {}`) and lands on `ok !== true` →
+  // "no engine verdict"; this renderer used to `return` early on `!metadata` and paint the part
+  // completed, so the two faces of the same product disagreed about the same part. The headless
+  // side is the one an agent reads, so it is the one that has to be right.
+  test("a gp_* completed part with NO metadata at all is a no-verdict error, not a success", () => {
+    const commits = reduce(
+      createSessionData(),
+      tool({
+        id: "gp-4",
+        messageID: "msg-1",
+        tool: "gp_custom_plugin",
+        state: {
+          status: "completed",
+          input: {},
+          output: "some plugin string",
+          title: "",
+          time: { start: 1, end: 2 },
+        },
+      }),
+    ).commits
+
+    const final = commits.at(-1)!
+    expect(final).toEqual(
+      expect.objectContaining({
+        kind: "tool",
+        tool: "gp_custom_plugin",
+        phase: "final",
+        toolState: "error",
+        toolError: "no engine verdict",
+      }),
+    )
+    expect(commits.some((c) => c.toolState === "completed")).toBe(false)
+  })
+
   test("flushInterrupted emits one interrupted final per live part", () => {
     const data = reduce(
       createSessionData(),

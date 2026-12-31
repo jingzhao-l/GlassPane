@@ -892,3 +892,37 @@ it.instance("missing tui.json - silently treated as empty (ENOENT path)", () =>
     }),
   ),
 )
+
+// A legacy `.opencode/` directory is a READ-compat target only: every write path in this product
+// lands in `.glasspane-harness` (plugin/install.ts, cli/cmd/agent.ts, session/session.ts,
+// plugin/tui/runtime.ts). The tui migration was the one exception — it wrote `tui.json` next to
+// the source file, so migrating a `.opencode/opencode.json` put a file the product just created
+// back into the legacy directory. The product's own directory is where it has to go.
+it.instance("migrating tui keys out of a legacy .opencode directory writes into the product directory", () =>
+  withCleanState(
+    Effect.gen(function* () {
+      const fs = yield* FSUtil.Service
+      const test = yield* TestInstance
+      const legacy = path.join(test.directory, ".opencode")
+      yield* fs.writeWithDirs(
+        path.join(legacy, "opencode.json"),
+        JSON.stringify({ theme: "legacy-theme", tui: { scroll_speed: 4 } }, null, 2),
+      )
+
+      const config = yield* getTuiConfig(test.directory)
+      expect(config.theme).toBe("legacy-theme")
+      expect(config.scroll_speed).toBe(4)
+
+      expect(yield* fs.existsSafe(path.join(test.directory, ".glasspane-harness", "tui.json"))).toBe(true)
+      expect(yield* fs.existsSafe(path.join(legacy, "tui.json"))).toBe(false)
+      const migrated = JSON.parse(
+        yield* fs.readFileString(path.join(test.directory, ".glasspane-harness", "tui.json")),
+      )
+      expect(migrated).toMatchObject({ theme: "legacy-theme", scroll_speed: 4 })
+      // The legacy source is still stripped in place (it is the file the user wrote).
+      const source = JSON.parse(yield* fs.readFileString(path.join(legacy, "opencode.json")))
+      expect(source.theme).toBeUndefined()
+      expect(source.tui).toBeUndefined()
+    }),
+  ),
+)

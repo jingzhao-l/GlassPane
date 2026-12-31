@@ -1,5 +1,5 @@
 {
-  "observedAt": "2026-12-26",
+  "observedAt": "2026-12-31",
   "source": "私有化批次 A/B 之后的产品面（产品身份 = glasspane-harness）",
   "rules": [
     {
@@ -80,10 +80,10 @@
     "packages/core/src/plugin/skill/customize-harness.md"
   ],
   "lineage": {
-    "occurrences": 9717,
+    "occurrences": 9729,
     "filesScanned": 3358
   },
   "shippedFiles": 1323,
   "shippedSrc": 5,
-  "lineageNote": "2026-12-25: packages/opencode/test/config/config.test.ts 的 managed-config-dir 固定点测试新增一行反向断言 not.toMatch(/(^|[\\\\/])opencode$/)——它断言产品目录名不得是上游名，是归因（rebrand guard）而非新品牌面；该行被计入 forkTextFiles 的血缘求和，故 occurrences 9716->9717，filesScanned 不变"
+  "lineageNote": "2026-12-31: 收口 12-28 批次，tui-migrate/tui/session-data/index 及其测试的注释与用例名描述 legacy .opencode READ-compat 目录与上游 opencode 血缘（属性说明，非新产品面）；.opencode 目录路径与 opencode.json(c) 文件名按 bloodline 豁免不计"
 }

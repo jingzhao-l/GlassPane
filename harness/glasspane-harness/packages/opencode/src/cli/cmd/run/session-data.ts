@@ -753,11 +753,14 @@ function failTool(part: ToolPart, text: string): SessionCommit {
 //    `registry.ts` hands any plugin/custom tool `metadata: {...metadata, truncated}`, so a
 //    `gp_`-prefixed plugin tool that returns a string arrives with `metadata.ok === undefined` and
 //    `toolDisplay` routes it here. Painting that "completed" would claim an answer the engine never
-//    gave; the TUI calls it "no engine verdict", and so does this.
+//    gave; the TUI calls it "no engine verdict", and so does this. A part with NO `metadata` at all
+//    is the same absence — the TUI normalises it to `{}` (`props.part.state.metadata ?? {}`) and
+//    lands on `ok !== true`; this side used to bail out on `!metadata`, which made the two renderers
+//    disagree about the same part and let the headless path paint it completed.
 function glasspaneRefusal(part: ToolPart): string | undefined {
   if (!part.tool.startsWith("gp_")) return
-  const metadata = part.state.status === "completed" ? part.state.metadata : undefined
-  if (!metadata) return
+  if (part.state.status !== "completed") return
+  const metadata = part.state.metadata ?? {}
   if (metadata.ok === false) {
     const message = typeof metadata.message === "string" ? metadata.message : undefined
     const remedy = typeof metadata.remedy === "string" ? metadata.remedy : undefined
