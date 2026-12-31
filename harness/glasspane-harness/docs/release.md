@@ -210,22 +210,22 @@ Things worth knowing, because they are the usual way this is set up wrong:
      -f publish_npm=true -f confirm=true
    ```
 
-   or from a machine with a token — but only the dry run, which validates every tarball
-   and publishes nothing:
+   or from a machine with a token, which is the path that works before trusted publishing
+   is configured:
 
    ```bash
    cd packages/opencode
    bun run build                      # two targets: darwin-arm64, darwin-x64
    bun run script/publish.ts --dry-run  # validate every tarball, publish nothing
+   bun run script/publish.ts            # platform packages, then the wrapper
    ```
 
-   The real `bun run script/publish.ts` is **refused outside CI**: provenance is a promised property
-   of every release (README and the npm manifest say so), and npm can only attest it with the OIDC
-   token a GitHub Actions runner holds. A laptop publish would ship without that attestation and
-   silently degrade the promise, so the script exits 2 with the remedy — dispatch `release.yml`
-   (`publish_npm=true`, `confirm=true`) rather than running publish.ts by hand. The refusal lives
-   after the `--dry-run` return and the already-published early return, so both of those keep
-   working outside CI.
+   This local path publishes **without an attestation**: `publish.ts` adds `--provenance` only on the
+   arm that runs when `process.env.CI` is set (its two literal `npm publish` command lines), so the
+   version becomes public but nothing in the registry says which commit or runner produced those
+   bytes — step 6's `verify-published` will then print `FAIL the published wrapper carries a
+   provenance attestation` and exit 1, which is the intended verdict for a non-CI publish, not a
+   broken artifact.
 
 6. **Verify what was published.** The npm registry can serve a stale read replica for a
    few minutes after an accepted publish, so verify with the CLI (which is authoritative),
