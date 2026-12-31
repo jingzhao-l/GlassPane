@@ -62,7 +62,7 @@
 | 格 | 实测 |
 | --- | --- |
 | 发布 commit | `b4a5b8d9`，其 split = `e0339b03` = tag commit |
-| split main | 收口后 `101c64b8`（SYNCLOG 台账随收口推一次，见收口）；`release-artifact --check` 绿：split-main == trunk 子树，artifact 仅 SYNCLOG 落后属 `△` 容忍 |
+| split main | 收口后推一次（SYNCLOG 台账随收口搬运，不消耗版本）；`release-artifact --check` 绿：split-main == trunk 子树，artifact 仅 SYNCLOG 落后属 `△` 容忍 |
 | tag `v0.15.32` | `1b70b46d`（== `e0339b03` 的树 `491ae568`），签名、已推 split 仓 |
 | GitHub Release | 非 draft、6 资产；SHA256SUMS 与 API `assets[].digest` 逐字核；`.asc` 指纹 = install.sh 锚定那条 |
 | npm 三包 | `glasspane-harness` / `-darwin-arm64` / `-darwin-x64` 均 `0.15.32`；verify-published 绿；端到端 `install.sh --version 0.15.32` 装出 `--version -> 0.15.32` |
