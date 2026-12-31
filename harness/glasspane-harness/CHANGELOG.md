@@ -8,7 +8,40 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); the product 
 semantic versioning starting at `0.1.0` (pre-1.0: the surface may still move, the evidence
 contract does not).
 
-<!-- [Unreleased] 保留注释行，本轮归入 [0.15.31] -->
+<!-- [Unreleased] 保留注释行，本轮归入 [0.15.32] -->
+
+## [0.15.32] — 2026-12-31
+
+> **取 patch**：产品形状（状态文件字段、退出码集合、CLI 参数、npm 包 `bin` 声明）一条没碰，只推进发布物、
+> 文档戳记与四笔修复。本版收口 12-28 那轮被中断的未提交批次（`b21c4cd4` 与 `4e1da52f`）：三条正确性修复
+> （无头 `run` 对**完全没有** metadata 的 `gp_*` 完成部件也要判 `no-verdict`、legacy `.opencode` 迁移把
+> `tui.json` 写回产品目录、拒绝态输出带 code），外加安全审查 F1（非 CI 的 `publish` 拒绝发 provenance 缺失包）。
+> 0.15.31 曾自称收口 no-verdict 与拒绝 code，但那条线的修复不完整（no-verdict 只处理了 `metadata.ok` 缺席、
+> 没处理 metadata 整体缺席；拒绝 headline 未带 code），本版补齐并各带固定点 + 反向变异。
+
+**本版内容**：
+
+- **无头 `run` 对缺 metadata 的 `gp_*` 完成部件判 `no-verdict`**（正确性审查补全）：`session-data.ts` 的
+  `glasspaneRefusal` 原先在 `metadata` 整体缺席时提前返回（把「引擎根本没回答」当成功），只处理
+  `metadata.ok` 缺席。改为：`status !== "completed"` 先返回，`metadata ?? {}` 读取——完全无 metadata 的
+  完成部件与 `ok` 缺席同判 `no-verdict`。固定点：`a gp_* completed part with NO metadata at all is a
+  no-verdict error, not a success`；反向变异（改回提前返回）具名变红。
+- **legacy `.opencode` 迁移写回产品目录**（正确性修复）：`tui-migrate.ts` 把 `.opencode` 目录的 `tui.json`
+  迁到 `.glasspane-harness/tui.json`，但 `tui.ts` 的 `loadState` 在迁移前算好 `directories`，读循环访问不到
+  新建的产品目录，迁移后的文件被静默丢弃。改为迁移后重算 `readDirs`。固定点：`migrating tui keys out of a
+  legacy .opencode directory writes into the product directory`；反向变异（不重算）具名变红。
+- **拒绝态输出带 code**（正确性审查补全）：`glasspane/index.ts` 的 `refused()` 只输出 `message`+`remedy`，
+  丢引擎的 `code`，headline 无法区分超时/拒绝/内部错误。改为 `error.code: error.message` + remedy。固定点：
+  `a refusal carries the engine's three fields` + `an engine that answers hello with its own timeout is
+  quoted`；反向变异（改回无 code）两具名用例变红。
+- **安全 F1：非 CI 的 `publish` 拒绝发 provenance 缺失包**：npm provenance 只有 GitHub Actions runner 的
+  OIDC token 能出，笔记本手动 `publish` 会静默发无 provenance 的包，违背 README/manifest 承诺。
+  `provenanceRefusal`（纯函数，出 `publish-shape.ts`）在真正 `npm publish` 前拒绝；guard 放在 `--dry-run`
+  与 already-published 两个早退之后，本地 `--dry-run` 闸不受影响。固定点：publish-shape 新增 3 条；
+  反向变异（恒返 null）2 条具名变红。
+- **README 分叉计数追平 0.15.32 金样**（4622/302，recorded 2026-12-31）：product-surface 的
+  `fork-diff-readme` 规则据金样重导出后报 4623≠4622、301≠302；只改文档数字，与金样同批对齐。
+
 
 ## [0.15.31] — 2026-12-27
 

@@ -80,10 +80,10 @@
     "packages/core/src/plugin/skill/customize-harness.md"
   ],
   "lineage": {
-    "occurrences": 9729,
+    "occurrences": 9733,
     "filesScanned": 3358
   },
   "shippedFiles": 1323,
   "shippedSrc": 5,
-  "lineageNote": "2026-12-31: 收口 12-28 批次，tui-migrate/tui/session-data/index 及其测试的注释与用例名描述 legacy .opencode READ-compat 目录与上游 opencode 血缘（属性说明，非新产品面）；.opencode 目录路径与 opencode.json(c) 文件名按 bloodline 豁免不计"
+  "lineageNote": "+4 from CHANGELOG 0.15.32 entry describing the legacy .opencode migration fix (.opencode dir path is a bloodline-exempt filename shape, but the substring counts; the entry names the legacy dir 4 times)"
 }
