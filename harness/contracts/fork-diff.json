@@ -2838,7 +2838,7 @@
     {
       "file": "packages/opencode/script/publish.ts",
       "upstreamHash": "ac1cafff56f46e9611a9ff78aa05217d21a907ef",
-      "forkHash": "f4a40fd670cfa77342e1c884bd4f2320bf5f1fea"
+      "forkHash": "63e7e4a6340e0405aa3ead400e8c46fefd6f019f"
     },
     {
       "file": "packages/opencode/src/acp/service.ts",
@@ -3964,7 +3964,7 @@
     },
     {
       "file": "packages/opencode/script/publish-shape.ts",
-      "forkHash": "e4efafae20a5e6f54e746f042a1cf4c318ff260d"
+      "forkHash": "36ca5afa6e7c959f5ba126d960fdb59e5afb65a7"
     },
     {
       "file": "packages/opencode/script/pull-exactness.ts",
@@ -4128,7 +4128,7 @@
     },
     {
       "file": "packages/opencode/test/script/publish-shape.test.ts",
-      "forkHash": "7ecba5c96de72b779585dee6599d536c70f313cb"
+      "forkHash": "6b683d131b72f8695fc586c80b64fabef113ff86"
     },
     {
       "file": "packages/opencode/test/script/pull-exactness.test.ts",

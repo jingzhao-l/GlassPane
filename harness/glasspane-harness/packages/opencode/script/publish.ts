@@ -3,7 +3,7 @@ import { $ } from "bun"
 import pkg from "../package.json"
 import product from "../../../product.json"
 import { Script } from "@opencode-ai/script"
-import { validateExecBit, validateNoNestedArchive, validatePackageIdentity } from "./publish-shape"
+import { validateExecBit, validateNoNestedArchive, validatePackageIdentity, provenanceRefusal } from "./publish-shape"
 import { npmAnswer } from "./registry-readiness"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -122,6 +122,17 @@ async function publish(dir: string, name: string, version: string) {
     console.error("remedy: re-run once the registry is reachable (npm view " + `${name}@${version}` + " version --registry " + registry + " must answer), then re-dispatch this tag.")
     process.exit(2)
   }
+  // [gp] Provenance is a promised property of every release (README/manifest say so), and npm can
+  // only attest it with the OIDC token a GitHub Actions runner holds. A laptop publish would ship
+  // without provenance, silently degrading that promise, so the refusal lives here — after the
+  // `--dry-run` return and the already-published early return, because neither of those publishes
+  // anything and both must keep working outside CI.
+  const refused = provenanceRefusal(process.env.CI)
+  if (refused) {
+    console.error(`publish: refusing to publish ${name}@${version} — ${refused}`)
+    console.error("remedy: dispatch release.yml (publish_npm=true, confirm=true) rather than running publish.ts by hand; a laptop publish cannot produce provenance.")
+    process.exit(2)
+  }
   // Two literal command lines, not one built by interpolation. Bun quotes every `${}` as a
   // single argv entry, so a `" --provenance"` suffix riding next to another value arrives as
   // part of that value — measured against this file's own shape with a dump of the child's
@@ -130,8 +141,7 @@ async function publish(dir: string, name: string, version: string) {
   // token of its own, which a concatenation cannot guarantee.
   // The tarball is named, not globbed: `npm publish *.tgz` uploads every archive sitting in the
   // directory, so the bytes validated above would not be the bytes published.
-  if (process.env.CI) await $`npm publish ${name}-${version}.tgz --access public --registry ${registry} --provenance --tag ${distTag}`.cwd(dir)
-  else await $`npm publish ${name}-${version}.tgz --access public --registry ${registry} --tag ${distTag}`.cwd(dir)
+  await $`npm publish ${name}-${version}.tgz --access public --registry ${registry} --provenance --tag ${distTag}`.cwd(dir)
 }
 
 /** The npm page of a platform package: what it is, and where the product is. */

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import { validateNoNestedArchive, validatePackageIdentity } from "../../script/publish-shape"
+import { provenanceRefusal, validateNoNestedArchive, validatePackageIdentity } from "../../script/publish-shape"
 
 /**
  * Fixed points for the publish lane's identity gate.
@@ -98,5 +98,26 @@ describe("what the publish lane refuses to pack into itself", () => {
       "-rwxr-xr-x  0 user  wheel    26019 Jan  1 00:00 package/postinstall.mjs",
     ]
     expect(validateNoNestedArchive({ listing, tarball: "glasspane-harness-0.15.28.tgz" })).toEqual([])
+  })
+})
+
+describe("what the publish lane says about provenance outside CI", () => {
+  test("a CI publish may proceed — the release lane always sets CI", () => {
+    expect(provenanceRefusal("true")).toBeNull()
+  })
+
+  test("a non-CI publish is refused with the OIDC reason, not silently shipped without provenance", () => {
+    const refused = provenanceRefusal(undefined)
+    expect(refused).not.toBeNull()
+    expect(refused).toContain("OIDC token")
+    expect(refused).toContain("CI runner")
+  })
+
+  test("an empty or absent CI string is a non-CI publish — truthiness decides, matching GitHub Actions which always sets CI=true", () => {
+    expect(provenanceRefusal("")).not.toBeNull()
+    expect(provenanceRefusal(undefined)).not.toBeNull()
+    // Any present value is a CI runner (GitHub Actions sets CI=true, never "false").
+    expect(provenanceRefusal("false")).toBeNull()
+    expect(provenanceRefusal("0")).toBeNull()
   })
 })

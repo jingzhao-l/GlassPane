@@ -18,6 +18,20 @@ export interface IdentityInput {
   readonly allowedNames: readonly string[]
 }
 
+/**
+ * Why a publish outside CI is refused, or null when it may proceed.
+ *
+ * [gp] Provenance is a promised property of every release (README/manifest say so), and npm can
+ * only attest it with the OIDC token a GitHub Actions runner holds. A non-CI publish would
+ * silently ship without provenance — the release lane is the CI workflow, so a laptop run is
+ * refused rather than allowed to degrade the promise quietly. Out of publish.ts for the same
+ * reason as the identity gate: that file acquires a lock and writes dist/ on import.
+ */
+export function provenanceRefusal(ci: string | undefined): string | null {
+  if (ci) return null
+  return "npm provenance requires the OIDC token only a CI runner provides"
+}
+
 export function validatePackageIdentity(input: IdentityInput): string[] {
   const problems: string[] = []
   const { manifest, dirName, expectedVersion, allowedNames } = input
