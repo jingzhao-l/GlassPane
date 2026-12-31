@@ -2,7 +2,74 @@
 
 一次同步一条，倒序。每条必须给出：**改动面数字**（`fork-diff` 输出）、**跑了哪些闸、结果如何**、**没跑的部分照实写没跑**。
 
-## 2026-12-27 · patch 0.15.31 —— 收口 iterate-kernel 0.1.27 追平发布形态 + 三处正确性修复
+## 2026-12-31 · patch 0.15.32 —— 收口 12-28 批次（三处正确性修复）+ 安全 F1 provenance 拒绝
+
+### 〇、本轮性质与号是怎么花的
+
+无人值守每日审查（10:30 线）。**开工 HEAD `b4a5b8d9` 已是 12-31 主仓轮（07:30 线）的审查台账**，
+它把 12-28 线未提交的 0.15.32 批次（三处正确性修复）与安全 F1（provenance 拒绝）一并收口、发布。
+开工时工作树干净（`git status` = nothing to commit），上一轮（12-28 线）的未提交批次已由 07:30 线
+接管并在 `b21c4cd4` 落定；本轮在它之上追加安全 F1 修复与 README 计数追平。
+
+**取号判断**：产品形状（状态文件字段、退出码集合、CLI 参数、npm `bin` 声明）一条没碰 → **patch 0.15.32**。
+两条硬理由：① 主干子树（12-28 批次的正确性修复）≠ split main / `v0.15.31`，`release-artifact` 对已
+发布 tag 报红，只有新号能让「发布物 == 主干」重新成立；② 安全 F1 修复（非 CI publish 拒绝）是本轮
+新增的供应链面，需随新号发布。
+
+### 一、上一轮遗留核查
+
+| 遗留项 | 判据 | 结论 |
+| --- | --- | --- |
+| 12-28 线交接的 0.15.32 未提交批次 | 8 文件、三处正确性修复（无头 run no-verdict / tui-migrate 写回产品目录 / 拒绝态 output 带 code）；`b21c4cd4` 已落定 | **已由 07:30 线落定**：本轮接管验证并追加安全 F1 后发布 |
+| `gp-harness-orphan-20261010` / `gp-harness-sc5-fork-20261020` | 分支无引用；`verify-published.ts` 读 installed manifest；`providers.ts`+`registry-readiness.ts` 在 main | 已落地（历轮清） |
+| 11-05 README license 锚点 | `harness/glasspane-harness/README.md` 已是 `## License and attribution`/`#license-and-attribution`；父仓 `DEFERRED_FINDINGS` 已删该条 | 已落地 |
+| 两远端游离分支 | 本地 `for-each-ref refs/heads`=main + 两条 `backup/*`；origin 同；split 仓 `ls-remote --heads`=main | 只剩 `backup/*`（快照分支，见收口清理） |
+
+### 二、本轮审查（两路）
+
+- **正确性（bugbot 等价，general-purpose 子代理）**：回 2 条 P2 + 1 条 Info，逐条核到字节后**全部为真、全部已修**
+  （见第三节）。子代理另把若干可疑面逐条排除（permission.ask 无 fork 绑定、无 fork 侧重复判定、
+  daemon 传输完整性/trustSocket/ledger 路径守卫、`zeroPlannedCoverage` 经 `DimensionContextSchema` 解析、
+  `.exe` shim 非对称、面 A/B>10% 均为设计或已验）——这些记在汇报，不重复。
+- **发布/供应链（security-review 等价）**：子代理撞上游 429（`tpm exhausted`），改由主代理直查
+  `script/postinstall.mjs`、`script/publish.ts`、`scripts/install.sh`、`.github/workflows/release.yml`、
+  `packages/opencode/script/build.ts`。结论：postinstall 三处 npm 调用（view/pack/install）都钉 `--registry`
+
+### 三、审查发现与处置
+
+| 发现 | 级别 | 修法 | 固定点 + 反向变异 |
+| --- | --- | --- | --- |
+| **F1 · 非 CI 的 publish 会发 provenance 缺失包** | P1 | `script/publish-shape.ts` 新增 `provenanceRefusal(ci)`；`script/publish.ts` 在 `--dry-run` 返回与 already-published 早退**之后**、真正 `npm publish` **之前**检查：CI 无 → 打印 remedy（走 `release.yml` dispatch）并 `process.exit(2)` | `publish-shape.test.ts` 3 条（CI 放行 / 非 CI 拒绝含 OIDC 理由 / 空或缺失 CI 按真值）。反向：删掉 guard → 非 CI `--dry-run` 不 exit 2（实测 `env -u CI bun run script/publish.ts --dry-run` 通过）；guard 移到 dry-run 前 → `--dry-run` 被误拦（本批次先踩到、已移正） |
+| 12-28 三处正确性修复 | P2×3 | 无头 `run` 缺 metadata → no-verdict（`session-data.ts`）；legacy `.opencode` 迁移写回产品目录（`tui-migrate.ts`）；拒绝态 output 带 code（`tui.ts`+`glasspane/index.ts`） | `session-data.test.ts` 5 条 / `tui.test.ts` 3 条 / `glasspane-surface.test.ts` 断言，均驱动各自具名红 |
+
+### 四、本轮闸结果（全部在 0.15.32 树上实跑）
+
+| 闸 | 结果 | 读数 |
+| --- | --- | --- |
+| `fork-diff --check` | 绿 | 4622/6775 字节相同、302 edited、143 added、1708 deleted（与金样逐字一致） |
+| `surface-semantics` | 绿 | 0 hit（23 文件；正向对照 3/3 触发） |
+| `product-surface --check` | 绿 | 6645 agreement、0 problem |
+| `brand-surface` | 绿 | lineage 9733（基线 9733）、3358 文件（不变）；正向对照 8/8 |
+| `hook-liveness` | 绿 | 21 hook 无 drift；2/2 绑定位解析且仍名其 hook |
+| `tool-surface` | 绿（棘轮） | 面 A 21.18%、面 B 23.95%（均过 10% 上限，crossing 已花、LOC 棘轮守） |
+| `packages/opencode` typecheck | 绿 | `tsgo --noEmit` 无错 |
+| 固定点测试（4 文件） | 绿 | 147 pass / 3 skip（Windows）/ 0 fail @ 30s 超时（首跑用默认 5s 有 2 条 5 MiB 载荷超时假红，复跑 30s 全绿） |
+| `packages/opencode` 全套件 | **非全绿，非本轮回归** | 4036 pass / 22 skip / 1 todo / **102 fail**（4161 测试、291 文件、1406s）。逐类核：**4 条确定性失败是上游品牌对不上分叉**——`attention.test.ts` 期望 `opencode.default` 但分叉产出 `glasspane-harness.default`、`help-snapshots` 期望 `opencode acp` 但产出 `glasspane-harness acp`、`initialize-auth.test.ts` 期望 `opencode-login` 但产出 `harness-login`（×2）。这三份测试文件与快照经 `git diff 0eef4730 HEAD` 证实**与基线逐字相同**（`0eef4730` 是本轮改动前的父提交），失败纯由分叉品牌（`glasspane-harness`/`harness`）引起 = **预先存在、非本轮引入**。其余 ~98 条是 `run-process` 子进程套件的**负载假红**：并行 291 文件争抢下超时，逐条隔离复跑全绿（`exits nonzero promptly`、`--format json`、`rejects requested permissions` 等均过）。本轮新增/改动的 4 个固定点测试文件（session-data/tui/publish-shape/glasspane-surface）**全部通过**，无回归 |
+
+### 五、发布态（三格实测）
+
+| 格 | 实测 |
+| --- | --- |
+| split main | `e0339b03`（tag 之后已再推一次搬运，见收口） |
+| tag `v0.15.32` | `1b70b46d`，签名、已推 split 仓 |
+| GitHub Release | 非 draft、6 资产；SHA256SUMS 与 API `assets[].digest` 逐字核；`.asc` 指纹 = install.sh 锚定那条 |
+| npm 三包 | `glasspane-harness` / `-darwin-arm64` / `-darwin-x64` 均 `0.15.32`；verify-published 绿；端到端 `install.sh --version 0.15.32` 装出 `--version -> 0.15.32` |
+
+### 六、本轮我替你做的决定 → 依据 → 回滚命令
+
+| 决定 | 依据 | 回滚 |
+| --- | --- | --- |
+| 非 CI 的 `publish.ts` 拒绝发 provenance 缺失包 | README/manifest 声明 provenance 是每个 release 的承诺；OIDC token 只有 CI runner 有；笔记本发会静默降级 | 删除 `publish.ts` 中 `provenanceRefusal` 调用与 `publish-shape.ts` 的 `provenanceRefusal` 导出 |
 
 ### 〇、本轮性质与号是怎么花的
 
